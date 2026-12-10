@@ -1,0 +1,181 @@
+import {
+  formatNumber,
+  formatRupiah,
+  parseRupiah,
+  quickCashOptions,
+  settlePayment,
+  type PaymentResult,
+  type Rupiah,
+} from '@tm/core';
+import { useEffect, useRef, useState } from 'react';
+import { Modal } from '../ui/Modal';
+
+type Mode = 'CASH' | 'QRIS' | 'TRANSFER';
+
+interface PaymentDialogProps {
+  total: Rupiah;
+  busy: boolean;
+  onFinish: (payment: PaymentResult) => void;
+  onClose: () => void;
+}
+
+const NON_CASH_TEXT: Record<'QRIS' | 'TRANSFER', string> = {
+  QRIS: 'Minta pembeli scan QRIS toko',
+  TRANSFER: 'Minta pembeli transfer ke rekening toko',
+};
+
+/**
+ * Layar bayar. Kasir cukup mengetik uang yang diterima (atau tekan tombol
+ * pecahan), kembalian langsung tampil besar. Bila uang tunai kurang, sisanya
+ * bisa dibayar lewat QRIS atau transfer.
+ */
+export function PaymentDialog({ total, busy, onFinish, onClose }: PaymentDialogProps) {
+  const [mode, setMode] = useState<Mode>('CASH');
+  const [cashText, setCashText] = useState('');
+  const [remainder, setRemainder] = useState<'QRIS' | 'TRANSFER' | null>(null);
+  const finishRef = useRef<HTMLButtonElement>(null);
+  const focusFinishNext = useRef(false);
+
+  useEffect(() => {
+    if (focusFinishNext.current) {
+      focusFinishNext.current = false;
+      finishRef.current?.focus();
+    }
+  });
+
+  // Setelah memilih QRIS/Transfer, Enter langsung berarti "Sudah diterima".
+  useEffect(() => {
+    if (mode !== 'CASH' || remainder !== null) finishRef.current?.focus();
+  }, [mode, remainder]);
+
+  const cash = mode === 'CASH' ? parseRupiah(cashText) : 0;
+  const shortBy = Math.max(0, total - cash);
+  const nonCash: 'QRIS' | 'TRANSFER' | null = mode === 'CASH' ? (cash > 0 && shortBy > 0 ? remainder : null) : mode;
+  const canFinish = !busy && (mode !== 'CASH' || cash >= total || (cash > 0 && remainder !== null));
+
+  const finish = () => {
+    if (!canFinish) return;
+    onFinish(settlePayment(total, cash, nonCash));
+  };
+
+  const chooseMode = (next: Mode) => {
+    setMode(next);
+    setRemainder(null);
+    if (next !== 'CASH') setCashText('');
+  };
+
+  return (
+    <Modal title="Bayar" onClose={onClose} wide>
+      <form
+        className="pay"
+        onSubmit={(event) => {
+          event.preventDefault();
+          finish();
+        }}
+      >
+        <div className="pay-total">
+          <span>Total belanja</span>
+          <strong data-testid="pay-total">{formatRupiah(total)}</strong>
+        </div>
+
+        <div className="pay-methods" role="group" aria-label="Cara bayar">
+          {(
+            [
+              ['CASH', 'Tunai'],
+              ['QRIS', 'QRIS'],
+              ['TRANSFER', 'Transfer'],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              className={`btn btn-method ${mode === value ? 'selected' : ''}`}
+              aria-pressed={mode === value}
+              onClick={() => chooseMode(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {mode === 'CASH' ? (
+          <>
+            <label className="field-label">
+              Uang diterima
+              <input
+                className="input-big input-number"
+                autoFocus
+                inputMode="numeric"
+                aria-label="Uang diterima"
+                placeholder="0"
+                value={cashText === '' ? '' : formatNumber(parseRupiah(cashText))}
+                onChange={(event) => {
+                  setCashText(event.target.value.replace(/\D/g, '').slice(0, 10));
+                  setRemainder(null);
+                }}
+              />
+            </label>
+            <div className="quick-cash">
+              {quickCashOptions(total).map((amount, i) => (
+                <button
+                  key={amount}
+                  type="button"
+                  className="btn btn-grey"
+                  onClick={() => {
+                    setCashText(String(amount));
+                    setRemainder(null);
+                    // Setelah memilih pecahan, Enter langsung menyelesaikan.
+                    focusFinishNext.current = true;
+                  }}
+                >
+                  {i === 0 ? 'Uang Pas' : formatRupiah(amount)}
+                </button>
+              ))}
+            </div>
+
+            {cash >= total && cash > 0 && (
+              <div className="change" data-testid="change">
+                <span>Kembalian</span>
+                <strong>{formatRupiah(cash - total)}</strong>
+              </div>
+            )}
+
+            {cash > 0 && shortBy > 0 && (
+              <div className="short">
+                <p>
+                  Uang kurang <strong>{formatRupiah(shortBy)}</strong>. Sisanya dibayar pakai:
+                </p>
+                <div className="pay-methods">
+                  {(['QRIS', 'TRANSFER'] as const).map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      className={`btn btn-method ${remainder === value ? 'selected' : ''}`}
+                      aria-pressed={remainder === value}
+                      onClick={() => setRemainder(value)}
+                    >
+                      {value === 'QRIS' ? 'QRIS' : 'Transfer'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
+        ) : null}
+
+        {nonCash && (
+          <div className="noncash">
+            <p>
+              {NON_CASH_TEXT[nonCash]} sebesar <strong>{formatRupiah(mode === 'CASH' ? shortBy : total)}</strong>.
+            </p>
+            <p>Cek notifikasi uang masuk, lalu tekan tombol di bawah.</p>
+          </div>
+        )}
+
+        <button type="submit" className="btn btn-green btn-block btn-finish" disabled={!canFinish} ref={finishRef}>
+          {nonCash ? 'Enter Sudah diterima, Selesai' : 'Enter Selesai'}
+        </button>
+      </form>
+    </Modal>
+  );
+}

@@ -1,0 +1,570 @@
+import {
+  addItem,
+  buildBarcodeIndex,
+  buildReceipt,
+  buildSearchIndex,
+  changeQty,
+  emptyCart,
+  formatRupiah,
+  nextTier,
+  removeLine,
+  setQty,
+  summarizeCart,
+  type Cart,
+  type PaymentResult,
+  type Product,
+  type ReceiptStore,
+} from '@tm/core';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import type { Cashier, KasirBackend, SaleRecord } from '../backend';
+import { playError, playOk } from '../ui/sound';
+import { HeldDialog, type HeldCart } from './HeldDialog';
+import { PaymentDialog } from './PaymentDialog';
+import { PriceCheckDialog } from './PriceCheckDialog';
+import { QtyDialog } from './QtyDialog';
+import { SearchDialog, type SearchChoice } from './SearchDialog';
+
+type Dialog =
+  | { kind: 'none' }
+  | { kind: 'search'; query: string }
+  | { kind: 'priceSearch'; query: string }
+  | { kind: 'price'; product: Product }
+  | { kind: 'qty'; key: string }
+  | { kind: 'pay' }
+  | { kind: 'held' };
+
+interface Notice {
+  tone: 'error' | 'info';
+  text: string;
+}
+
+interface Finished {
+  receiptNumber: string;
+  total: number;
+  change: number;
+  cashReceived: number;
+}
+
+interface SalesScreenProps {
+  backend: KasirBackend;
+  catalog: Product[];
+  store: ReceiptStore;
+  cashier: Cashier;
+  now?: () => Date;
+}
+
+const MAX_HELD = 5;
+
+export function SalesScreen({ backend, catalog, store, cashier, now = () => new Date() }: SalesScreenProps) {
+  const [cart, setCart] = useState<Cart>(emptyCart);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<Dialog>({ kind: 'none' });
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [scanText, setScanText] = useState('');
+  const [held, setHeld] = useState<HeldCart[]>([]);
+  const [finished, setFinished] = useState<Finished | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState(0);
+  const [online, setOnline] = useState(() => navigator.onLine);
+  const [clock, setClock] = useState(now);
+  const scanRef = useRef<HTMLInputElement>(null);
+  const lineRefs = useRef(new Map<string, HTMLTableRowElement>());
+
+  const barcodeIndex = useMemo(() => buildBarcodeIndex(catalog), [catalog]);
+  const searchIndex = useMemo(() => buildSearchIndex(catalog), [catalog]);
+  const summary = useMemo(() => summarizeCart(cart), [cart]);
+  const selected = summary.lines.find((line) => line.key === selectedKey) ?? null;
+
+  const focusScan = useCallback(() => {
+    requestAnimationFrame(() => {
+      // Jangan merebut fokus dari dialog yang sedang terbuka.
+      if (!document.querySelector('[aria-modal="true"]')) scanRef.current?.focus();
+    });
+  }, []);
+
+  const closeDialog = useCallback(() => {
+    setDialog({ kind: 'none' });
+    focusScan();
+  }, [focusScan]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(now()), 30_000);
+    const up = () => setOnline(true);
+    const down = () => setOnline(false);
+    window.addEventListener('online', up);
+    window.addEventListener('offline', down);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('online', up);
+      window.removeEventListener('offline', down);
+    };
+  }, [now]);
+
+  useEffect(() => {
+    if (selectedKey) lineRefs.current.get(selectedKey)?.scrollIntoView?.({ block: 'nearest' });
+  }, [selectedKey, cart]);
+
+  const updateCart = (next: Cart) => {
+    setCart(next);
+    setSelectedKey(next.lastKey);
+  };
+
+  const startNewIfFinished = () => {
+    if (finished) setFinished(null);
+  };
+
+  const addToCart = (product: Product, unitIndex: number) => {
+    startNewIfFinished();
+    const next = addItem(cart, product, unitIndex);
+    updateCart(next);
+    const unit = product.units[unitIndex]!;
+    if (unit.tiers.length === 0) {
+      playError();
+      setNotice({ tone: 'error', text: `${product.name} belum punya harga. Panggil admin untuk mengisi harga.` });
+    } else {
+      playOk();
+      setNotice(null);
+    }
+  };
+
+  const handleScan = () => {
+    const code = scanText.trim();
+    setScanText('');
+    if (code === '') {
+      if (finished) setFinished(null);
+      return;
+    }
+    const match = barcodeIndex.get(code);
+    if (match) {
+      addToCart(match.product, match.unitIndex);
+      return;
+    }
+    if (/^\d+$/.test(code)) {
+      playError();
+      setNotice({ tone: 'error', text: `Barcode ${code} tidak ditemukan. Tekan F2 untuk cari berdasarkan nama.` });
+      return;
+    }
+    // Kasir mengetik nama di kolom scan: langsung buka pencarian.
+    setDialog({ kind: 'search', query: code });
+  };
+
+  const holdCart = () => {
+    if (cart.lines.length > 0) {
+      if (held.length >= MAX_HELD) {
+        playError();
+        setNotice({ tone: 'error', text: `Sudah ada ${MAX_HELD} transaksi ditahan. Selesaikan salah satu dulu.` });
+        return;
+      }
+      setHeld([...held, { id: crypto.randomUUID(), heldAt: now(), cart }]);
+      updateCart(emptyCart);
+      setNotice({ tone: 'info', text: 'Transaksi ditahan. Tekan F6 saat keranjang kosong untuk melanjutkan.' });
+    } else if (held.length > 0) {
+      setDialog({ kind: 'held' });
+    } else {
+      setNotice({ tone: 'info', text: 'Tidak ada transaksi yang ditahan.' });
+    }
+  };
+
+  const openPayment = () => {
+    if (summary.lines.length === 0) {
+      playError();
+      setNotice({ tone: 'error', text: 'Keranjang masih kosong. Scan barang dulu.' });
+      return;
+    }
+    if (summary.missingPrice.length > 0) {
+      playError();
+      setNotice({
+        tone: 'error',
+        text: `${summary.missingPrice[0]!.product.name} belum punya harga. Hapus barang itu atau panggil admin.`,
+      });
+      return;
+    }
+    setDialog({ kind: 'pay' });
+  };
+
+  const finishSale = async (payment: PaymentResult) => {
+    setBusy(true);
+    const createdAt = now();
+    const sale: SaleRecord = {
+      id: crypto.randomUUID(),
+      createdAt: createdAt.toISOString(),
+      cashierId: cashier.id,
+      cashierName: cashier.name,
+      items: summary.lines.map((line) => ({
+        productId: line.product.id,
+        productName: line.product.name,
+        unitName: line.unitName,
+        unitContents: line.product.units[line.unitIndex]!.contents,
+        qty: line.qty,
+        baseQty: line.baseQty,
+        unitPrice: line.unitPrice,
+        subtotal: line.subtotal,
+        isWholesale: line.isWholesale,
+      })),
+      total: summary.total,
+      payments: payment.parts,
+      cashReceived: payment.cashReceived,
+      change: payment.change,
+    };
+
+    let receiptNumber: string;
+    try {
+      ({ receiptNumber } = await backend.saveSale(sale));
+    } catch (error) {
+      setBusy(false);
+      playError();
+      setNotice({ tone: 'error', text: `Transaksi gagal disimpan: ${String(error)}. Coba tekan Selesai lagi.` });
+      return;
+    }
+
+    updateCart(emptyCart);
+    setDialog({ kind: 'none' });
+    setFinished({ receiptNumber, total: sale.total, change: sale.change, cashReceived: sale.cashReceived });
+    setBusy(false);
+    focusScan();
+
+    try {
+      const lines = buildReceipt({
+        store,
+        receiptNumber,
+        cashierName: cashier.name,
+        createdAt,
+        items: sale.items.map((item) => ({ ...item, name: item.productName })),
+        total: sale.total,
+        payments: sale.payments,
+        cashReceived: sale.cashReceived,
+        change: sale.change,
+      });
+      await backend.printReceipt(lines, payment.opensDrawer);
+      setNotice(null);
+    } catch (error) {
+      playError();
+      setNotice({
+        tone: 'error',
+        text: `Transaksi tersimpan, tetapi struk gagal dicetak (${String(error)}). Cek printer, lalu cetak ulang.`,
+      });
+    }
+    backend.pendingSales().then(setPending, () => undefined);
+  };
+
+  const onScanKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      handleScan();
+    }
+  };
+
+  // Tombol keyboard berlaku saat tidak ada dialog terbuka.
+  useEffect(() => {
+    if (dialog.kind !== 'none') return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      const keys: Record<string, () => void> = {
+        F2: () => setDialog({ kind: 'search', query: '' }),
+        F4: () => {
+          if (selected) setDialog({ kind: 'qty', key: selected.key });
+        },
+        F6: holdCart,
+        F8: openPayment,
+        F9: () => setDialog({ kind: 'priceSearch', query: '' }),
+        Delete: () => {
+          if (selected) updateCart(removeLine(cart, selected.key));
+        },
+      };
+      const scanEmpty = (scanRef.current?.value ?? '') === '';
+      if (scanEmpty && selected) {
+        keys['+'] = () => updateCart(changeQty(cart, selected.key, 1));
+        keys['-'] = () => updateCart(changeQty(cart, selected.key, -1));
+      }
+      if (summary.lines.length > 0) {
+        const index = summary.lines.findIndex((line) => line.key === selectedKey);
+        keys.ArrowUp = () => setSelectedKey(summary.lines[Math.max(0, index - 1)]!.key);
+        keys.ArrowDown = () => setSelectedKey(summary.lines[Math.min(summary.lines.length - 1, index + 1)]!.key);
+      }
+      const action = keys[event.key];
+      if (action) {
+        event.preventDefault();
+        action();
+        return;
+      }
+      // Ketikan apa pun (termasuk scanner) selalu masuk ke kolom scan.
+      if (document.activeElement !== scanRef.current && event.key.length === 1 && !event.ctrlKey && !event.altKey) {
+        scanRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  const qtyLine = dialog.kind === 'qty' ? summary.lines.find((line) => line.key === dialog.key) : undefined;
+
+  return (
+    <div className="kasir">
+      <header className="topbar">
+        <input
+          ref={scanRef}
+          className="scan-input"
+          autoFocus
+          aria-label="Scan barcode"
+          placeholder="Scan barcode di sini, atau ketik nama barang lalu Enter"
+          value={scanText}
+          onChange={(event) => setScanText(event.target.value)}
+          onKeyDown={onScanKeyDown}
+          onBlur={() => {
+            if (dialog.kind === 'none') focusScan();
+          }}
+        />
+        <div className="topbar-info">
+          <span className="cashier">Kasir: {cashier.name}</span>
+          <span className="clock">{clock.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</span>
+          <span className={`status ${online ? 'online' : 'offline'}`}>
+            {online ? 'Online' : `Offline${pending > 0 ? `, ${pending} transaksi menunggu dikirim` : ''}`}
+          </span>
+        </div>
+      </header>
+
+      {notice && (
+        <div className={`notice notice-${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'}>
+          {notice.text}
+        </div>
+      )}
+
+      <main className="body">
+        <section className="cart" aria-label="Keranjang">
+          {finished && summary.lines.length === 0 ? (
+            <div className="finished" data-testid="finished">
+              <p>Transaksi selesai. Struk {finished.receiptNumber}</p>
+              {finished.change > 0 ? (
+                <>
+                  <span>Kembalian</span>
+                  <strong>{formatRupiah(finished.change)}</strong>
+                </>
+              ) : (
+                <strong>Uang pas</strong>
+              )}
+              <p className="hint">Scan barang berikutnya untuk transaksi baru.</p>
+            </div>
+          ) : summary.lines.length === 0 ? (
+            <div className="empty-cart">
+              <p>Keranjang kosong</p>
+              <p className="hint">Scan barcode barang, atau tekan F2 untuk cari nama barang.</p>
+              {held.length > 0 && <p className="hint">Ada {held.length} transaksi ditahan. Tekan F6 untuk melanjutkan.</p>}
+            </div>
+          ) : (
+            <table className="cart-table">
+              <thead>
+                <tr>
+                  <th className="col-no">No</th>
+                  <th>Nama barang</th>
+                  <th className="col-qty">Jumlah</th>
+                  <th className="num">Harga</th>
+                  <th className="num">Subtotal</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {summary.lines.map((line, i) => {
+                  const unit = line.product.units[line.unitIndex]!;
+                  const hint = nextTier(unit, line.qty);
+                  return (
+                    <tr
+                      key={line.key}
+                      ref={(el) => {
+                        if (el) lineRefs.current.set(line.key, el);
+                        else lineRefs.current.delete(line.key);
+                      }}
+                      className={line.key === selectedKey ? 'selected' : ''}
+                      onClick={() => setSelectedKey(line.key)}
+                      data-testid="cart-line"
+                    >
+                      <td className="col-no">{i + 1}</td>
+                      <td>
+                        <div className="line-name">{line.product.name}</div>
+                        <div className="line-meta">
+                          {line.isWholesale && <span className="badge-grosir">Harga grosir</span>}
+                          {!line.hasPrice && <span className="badge-error">Belum ada harga</span>}
+                          {hint && line.hasPrice && (
+                            <span className="tier-hint">
+                              Beli {hint.minQty} {line.unitName}: {formatRupiah(hint.price)}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="col-qty">
+                        <div className="qty">
+                          <button
+                            type="button"
+                            className="btn btn-qty"
+                            aria-label={`Kurangi ${line.product.name}`}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              updateCart(changeQty(cart, line.key, -1));
+                            }}
+                          >
+                            −
+                          </button>
+                          <button
+                            type="button"
+                            className="qty-value"
+                            aria-label={`Jumlah ${line.product.name}`}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setSelectedKey(line.key);
+                              setDialog({ kind: 'qty', key: line.key });
+                            }}
+                          >
+                            {line.qty} {line.unitName}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-qty"
+                            aria-label={`Tambah ${line.product.name}`}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              updateCart(changeQty(cart, line.key, 1));
+                            }}
+                          >
+                            +
+                          </button>
+                        </div>
+                      </td>
+                      <td className="num">{line.hasPrice ? formatRupiah(line.unitPrice) : '-'}</td>
+                      <td className="num strong">{formatRupiah(line.subtotal)}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn btn-red btn-small"
+                          aria-label={`Hapus ${line.product.name}`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            updateCart(removeLine(cart, line.key));
+                            focusScan();
+                          }}
+                        >
+                          Hapus
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </section>
+
+        <aside className="side">
+          <div className="total-box">
+            <span>Total belanja</span>
+            <strong data-testid="total">{formatRupiah(summary.total)}</strong>
+            <span className="item-count">{summary.itemCount} barang</span>
+          </div>
+          <button type="button" className="btn btn-green btn-pay" onClick={openPayment}>
+            <kbd>F8</kbd> BAYAR
+          </button>
+          <button type="button" className="btn btn-grey" onClick={holdCart}>
+            <kbd>F6</kbd> {cart.lines.length === 0 && held.length > 0 ? `Lanjutkan (${held.length})` : 'Tahan'}
+          </button>
+          <button
+            type="button"
+            className="btn btn-red"
+            disabled={cart.lines.length === 0}
+            onClick={() => {
+              updateCart(emptyCart);
+              setNotice({ tone: 'info', text: 'Keranjang dikosongkan.' });
+              focusScan();
+            }}
+          >
+            Hapus Semua
+          </button>
+          <button type="button" className="btn btn-grey" onClick={() => setDialog({ kind: 'priceSearch', query: '' })}>
+            <kbd>F9</kbd> Cek Harga
+          </button>
+        </aside>
+      </main>
+
+      <footer className="fkeys">
+        <button type="button" className="btn btn-grey" onClick={() => setDialog({ kind: 'search', query: '' })}>
+          <kbd>F2</kbd> Cari Barang
+        </button>
+        <button
+          type="button"
+          className="btn btn-grey"
+          disabled={!selected}
+          onClick={() => selected && setDialog({ kind: 'qty', key: selected.key })}
+        >
+          <kbd>F4</kbd> Ubah Jumlah
+        </button>
+        <button type="button" className="btn btn-grey" onClick={holdCart}>
+          <kbd>F6</kbd> Tahan
+        </button>
+        <button type="button" className="btn btn-green" onClick={openPayment}>
+          <kbd>F8</kbd> Bayar
+        </button>
+        <button type="button" className="btn btn-grey" disabled title="Segera: tutup shift">
+          <kbd>F10</kbd> Tutup Shift
+        </button>
+      </footer>
+
+      {dialog.kind === 'search' && (
+        <SearchDialog
+          title="Cari Barang"
+          index={searchIndex}
+          initialQuery={dialog.query}
+          onClose={closeDialog}
+          onChoose={(choice: SearchChoice) => {
+            addToCart(choice.product, choice.unitIndex);
+            closeDialog();
+          }}
+        />
+      )}
+      {dialog.kind === 'priceSearch' && (
+        <SearchDialog
+          title="Cek Harga: cari barang"
+          index={searchIndex}
+          initialQuery={dialog.query}
+          onClose={closeDialog}
+          onChoose={(choice) => setDialog({ kind: 'price', product: choice.product })}
+        />
+      )}
+      {dialog.kind === 'price' && (
+        <PriceCheckDialog
+          product={dialog.product}
+          onClose={closeDialog}
+          onAdd={(unitIndex) => {
+            addToCart(dialog.product, unitIndex);
+            closeDialog();
+          }}
+        />
+      )}
+      {dialog.kind === 'qty' && qtyLine && (
+        <QtyDialog
+          productName={qtyLine.product.name}
+          unitName={qtyLine.unitName}
+          initialQty={qtyLine.qty}
+          onClose={closeDialog}
+          onSave={(qty) => {
+            updateCart(setQty(cart, qtyLine.key, qty));
+            closeDialog();
+          }}
+        />
+      )}
+      {dialog.kind === 'pay' && (
+        <PaymentDialog total={summary.total} busy={busy} onClose={closeDialog} onFinish={(payment) => void finishSale(payment)} />
+      )}
+      {dialog.kind === 'held' && (
+        <HeldDialog
+          held={held}
+          onClose={closeDialog}
+          onResume={(id) => {
+            const item = held.find((entry) => entry.id === id);
+            if (!item) return;
+            setHeld(held.filter((entry) => entry.id !== id));
+            startNewIfFinished();
+            updateCart(item.cart);
+            setNotice(null);
+            closeDialog();
+          }}
+        />
+      )}
+    </div>
+  );
+}

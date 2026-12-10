@@ -1,0 +1,554 @@
+/*
+ * Layar kasir untuk pengguna awam (PRD: Prinsip UX).
+ * Tombol min. 48px, huruf min. 18px, total min. 48px.
+ * Hijau = Bayar/Selesai, merah = Hapus/Batal, abu-abu = lainnya.
+ */
+:root {
+  --green: #15803d;
+  --green-dark: #166534;
+  --red: #b91c1c;
+  --grey: #e5e7eb;
+  --grey-dark: #9ca3af;
+  --text: #111827;
+  --muted: #4b5563;
+  --bg: #f3f4f6;
+  --panel: #ffffff;
+  --select: #dbeafe;
+  --warn: #fef3c7;
+  font-family: system-ui, 'Segoe UI', Roboto, sans-serif;
+  font-size: 18px;
+  color: var(--text);
+  background: var(--bg);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  min-width: 1280px;
+}
+
+.kasir {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.demo-banner {
+  background: var(--warn);
+  text-align: center;
+  font-size: 16px;
+  padding: 4px;
+}
+
+.splash {
+  display: grid;
+  place-content: center;
+  height: 100vh;
+  font-size: 24px;
+  text-align: center;
+}
+
+/* Atas: kolom scan besar, kasir, jam, online/offline */
+.topbar {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 12px 16px;
+  background: var(--panel);
+  border-bottom: 2px solid var(--grey);
+}
+
+.scan-input {
+  flex: 1;
+  font-size: 26px;
+  padding: 12px 16px;
+  border: 3px solid var(--green);
+  border-radius: 10px;
+  min-height: 60px;
+}
+
+.scan-input:focus {
+  outline: 4px solid #86efac;
+}
+
+.topbar-info {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.clock {
+  font-weight: 700;
+  font-size: 22px;
+}
+
+.status {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 16px;
+}
+
+.status.online {
+  background: #dcfce7;
+  color: var(--green-dark);
+}
+
+.status.offline {
+  background: var(--warn);
+  color: #92400e;
+}
+
+.notice {
+  padding: 12px 16px;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.notice-error {
+  background: #fee2e2;
+  color: var(--red);
+}
+
+.notice-info {
+  background: #e0f2fe;
+  color: #075985;
+}
+
+.body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr 360px;
+  gap: 16px;
+  padding: 16px;
+  min-height: 0;
+}
+
+/* Tengah: keranjang */
+.cart {
+  background: var(--panel);
+  border-radius: 12px;
+  overflow: auto;
+}
+
+.cart-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.cart-table th {
+  position: sticky;
+  top: 0;
+  background: var(--grey);
+  text-align: left;
+  padding: 10px 12px;
+  font-size: 18px;
+}
+
+.cart-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--grey);
+  vertical-align: middle;
+}
+
+.cart-table tr.selected td {
+  background: var(--select);
+}
+
+.col-no {
+  width: 48px;
+  color: var(--muted);
+}
+
+.col-qty {
+  width: 270px;
+}
+
+.num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.strong {
+  font-weight: 700;
+  font-size: 20px;
+}
+
+.line-name {
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.line-meta {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 16px;
+}
+
+.badge-grosir {
+  background: #dcfce7;
+  color: var(--green-dark);
+  padding: 1px 8px;
+  border-radius: 6px;
+  font-weight: 700;
+}
+
+.badge-error {
+  background: #fee2e2;
+  color: var(--red);
+  padding: 1px 8px;
+  border-radius: 6px;
+  font-weight: 700;
+}
+
+.tier-hint {
+  color: var(--muted);
+}
+
+.qty {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.qty-value {
+  min-width: 130px;
+  white-space: nowrap;
+  min-height: 48px;
+  border: 2px solid var(--grey);
+  border-radius: 8px;
+  background: white;
+  font-weight: 700;
+  font-size: 20px;
+  cursor: pointer;
+}
+
+.empty-cart,
+.finished {
+  display: grid;
+  place-content: center;
+  text-align: center;
+  height: 100%;
+  font-size: 24px;
+  color: var(--muted);
+}
+
+.finished strong {
+  font-size: 72px;
+  color: var(--green-dark);
+}
+
+.finished span {
+  font-size: 28px;
+  color: var(--text);
+}
+
+/* Kanan: total dan tombol */
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.total-box {
+  background: #111827;
+  color: white;
+  border-radius: 12px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+}
+
+.total-box strong {
+  font-size: 52px;
+  line-height: 1.1;
+  word-break: break-all;
+}
+
+.item-count {
+  color: #d1d5db;
+}
+
+/* Tombol */
+.btn {
+  min-height: 48px;
+  padding: 8px 16px;
+  border: none;
+  border-radius: 10px;
+  font-size: 20px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-green {
+  background: var(--green);
+  color: white;
+}
+
+.btn-green:hover:not(:disabled) {
+  background: var(--green-dark);
+}
+
+.btn-red {
+  background: var(--red);
+  color: white;
+}
+
+.btn-grey {
+  background: var(--grey);
+  color: var(--text);
+}
+
+.btn-grey:hover:not(:disabled) {
+  background: #d1d5db;
+}
+
+.btn-pay {
+  font-size: 32px;
+  min-height: 96px;
+}
+
+.btn-qty {
+  width: 48px;
+  background: var(--grey);
+  font-size: 26px;
+  padding: 0;
+}
+
+.btn-small {
+  font-size: 18px;
+}
+
+.btn-block {
+  width: 100%;
+}
+
+kbd {
+  font: inherit;
+  font-size: 0.75em;
+  background: rgba(0, 0, 0, 0.15);
+  border-radius: 4px;
+  padding: 1px 6px;
+  margin-right: 6px;
+}
+
+/* Bawah: tombol fungsi yang selalu sama */
+.fkeys {
+  display: flex;
+  gap: 12px;
+  padding: 12px 16px;
+  background: var(--panel);
+  border-top: 2px solid var(--grey);
+}
+
+.fkeys .btn {
+  flex: 1;
+}
+
+/* Dialog */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(17, 24, 39, 0.55);
+  display: grid;
+  place-items: center;
+  z-index: 10;
+}
+
+.modal {
+  background: white;
+  border-radius: 14px;
+  padding: 20px 24px;
+  width: 560px;
+  max-height: 90vh;
+  overflow: auto;
+}
+
+.modal-wide {
+  width: 820px;
+}
+
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.modal-header h2 {
+  margin: 0;
+  font-size: 28px;
+}
+
+.input-big {
+  width: 100%;
+  font-size: 26px;
+  padding: 10px 14px;
+  border: 3px solid var(--grey-dark);
+  border-radius: 10px;
+  min-height: 56px;
+}
+
+.input-number {
+  text-align: right;
+  font-size: 36px;
+  font-weight: 700;
+}
+
+.field-label {
+  display: block;
+  font-weight: 600;
+  margin: 12px 0;
+}
+
+.hint {
+  color: var(--muted);
+  font-size: 18px;
+}
+
+.search-results {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  max-height: 55vh;
+  overflow: auto;
+}
+
+.search-results li {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 12px;
+  border-bottom: 1px solid var(--grey);
+  cursor: pointer;
+  min-height: 48px;
+}
+
+.search-results li.active {
+  background: var(--select);
+}
+
+.result-name {
+  flex: 1;
+  font-weight: 600;
+}
+
+.result-unit {
+  color: var(--muted);
+}
+
+.result-price {
+  font-weight: 700;
+  min-width: 140px;
+  text-align: right;
+}
+
+.price-check-name {
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.price-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.price-table td,
+.price-table th {
+  padding: 8px;
+  border-bottom: 1px solid var(--grey);
+  text-align: left;
+}
+
+.price-check-stock {
+  font-size: 22px;
+}
+
+/* Bayar */
+.pay-total {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 24px;
+}
+
+.pay-total strong {
+  font-size: 52px;
+}
+
+.pay-methods {
+  display: flex;
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.btn-method {
+  flex: 1;
+  background: var(--grey);
+  min-height: 60px;
+  font-size: 24px;
+  border: 3px solid transparent;
+}
+
+.btn-method.selected {
+  border-color: var(--green);
+  background: #dcfce7;
+}
+
+.quick-cash {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
+.change {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  background: #dcfce7;
+  border-radius: 12px;
+  padding: 12px 16px;
+  margin-top: 16px;
+  font-size: 26px;
+}
+
+.change strong {
+  font-size: 56px;
+  color: var(--green-dark);
+}
+
+.short,
+.noncash {
+  background: var(--warn);
+  border-radius: 12px;
+  padding: 8px 16px;
+  margin-top: 16px;
+  font-size: 20px;
+}
+
+.btn-finish {
+  margin-top: 16px;
+  min-height: 72px;
+  font-size: 28px;
+}
