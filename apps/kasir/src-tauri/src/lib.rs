@@ -2,6 +2,7 @@ mod commands;
 mod db;
 mod escpos;
 mod printer;
+mod staff;
 
 use std::sync::Mutex;
 use tauri::Manager;
@@ -23,6 +24,14 @@ pub fn run() {
             commands::save_sale,
             commands::print_receipt,
             commands::pending_sales,
+            commands::staff_status,
+            commands::create_first_admin,
+            commands::add_user,
+            commands::verify_pin,
+            commands::open_shift,
+            commands::shift_summary,
+            commands::add_cash_movement,
+            commands::close_shift,
         ])
         .run(tauri::generate_context!())
         .expect("aplikasi kasir gagal dijalankan");

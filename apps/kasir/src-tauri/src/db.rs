@@ -29,6 +29,53 @@ const MIGRATIONS: &[&str] = &[r#"
     );
     CREATE INDEX sales_unsynced ON sales (synced_at) WHERE synced_at IS NULL;
     CREATE INDEX sales_day ON sales (local_day);
+"#, r#"
+    -- Akun di PC kasir. PIN disimpan sebagai hash Argon2, tidak pernah polos.
+    CREATE TABLE users (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('KASIR', 'ADMIN')),
+        pin_hash TEXT NOT NULL,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        failed_attempts INTEGER NOT NULL DEFAULT 0,
+        locked_until TEXT,
+        created_at TEXT NOT NULL,
+        synced_at TEXT
+    );
+    CREATE UNIQUE INDEX users_active_name ON users (lower(name)) WHERE is_active = 1;
+
+    -- Satu shift dipegang satu kasir; hanya boleh ada satu shift terbuka di PC ini.
+    CREATE TABLE shifts (
+        id TEXT PRIMARY KEY,
+        cashier_id TEXT NOT NULL REFERENCES users (id),
+        opened_at TEXT NOT NULL,
+        opening_counted INTEGER NOT NULL,
+        opening_expected INTEGER,
+        opening_reason TEXT,
+        closed_at TEXT,
+        counted_notes TEXT,
+        counted_cash INTEGER,
+        expected_cash INTEGER,
+        closing_reason TEXT,
+        approved_by TEXT REFERENCES users (id),
+        left_in_drawer INTEGER,
+        synced_at TEXT
+    );
+    CREATE UNIQUE INDEX shifts_one_open ON shifts ((1)) WHERE closed_at IS NULL;
+
+    CREATE TABLE cash_movements (
+        id TEXT PRIMARY KEY,
+        shift_id TEXT NOT NULL REFERENCES shifts (id),
+        direction TEXT NOT NULL CHECK (direction IN ('IN', 'OUT')),
+        amount INTEGER NOT NULL CHECK (amount > 0),
+        reason TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        synced_at TEXT
+    );
+
+    ALTER TABLE sales ADD COLUMN shift_id TEXT REFERENCES shifts (id);
+    -- Bagian tunai dari pembayaran (bukan uang yang diterima), untuk menghitung isi laci.
+    ALTER TABLE sales ADD COLUMN cash_total INTEGER NOT NULL DEFAULT 0;
 "#];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -54,7 +101,7 @@ impl Default for StoreInfo {
 }
 
 pub struct Db {
-    conn: Connection,
+    pub(crate) conn: Connection,
 }
 
 impl Db {
@@ -73,8 +120,8 @@ impl Db {
         conn.pragma_update(None, "synchronous", "FULL")?;
         let version: usize = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
         for (i, sql) in MIGRATIONS.iter().enumerate().skip(version) {
-            conn.execute_batch(sql)?;
-            conn.pragma_update(None, "user_version", i + 1)?;
+            // Satu migrasi = satu transaksi: jalan seluruhnya atau tidak sama sekali.
+            conn.execute_batch(&format!("BEGIN;\n{sql}\nPRAGMA user_version = {};\nCOMMIT;", i + 1))?;
         }
         Ok(Self { conn })
     }
@@ -145,9 +192,31 @@ impl Db {
             .query_row("SELECT COUNT(*) FROM sales WHERE local_day = ?1", [local_day], |row| row.get(0))
             .map_err(|e| e.to_string())?;
         let number = format!("TM-{local_day}-{:04}", count + 1);
+        let shift_id = sale.get("shiftId").and_then(Value::as_str);
+        if let Some(shift_id) = shift_id {
+            let open: Option<String> = tx
+                .query_row("SELECT id FROM shifts WHERE closed_at IS NULL", [], |row| row.get(0))
+                .optional()
+                .map_err(|e| e.to_string())?;
+            if open.as_deref() != Some(shift_id) {
+                return Err("Shift sudah ditutup. Buka shift lagi untuk berjualan.".into());
+            }
+        }
+        let cash_total: i64 = sale
+            .get("payments")
+            .and_then(Value::as_array)
+            .map(|parts| {
+                parts
+                    .iter()
+                    .filter(|p| p.get("method").and_then(Value::as_str) == Some("CASH"))
+                    .filter_map(|p| p.get("amount").and_then(Value::as_i64))
+                    .sum()
+            })
+            .unwrap_or(0);
         tx.execute(
-            "INSERT INTO sales (id, receipt_number, local_day, created_at, data) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![id, number, local_day, created_at, sale.to_string()],
+            "INSERT INTO sales (id, receipt_number, local_day, created_at, data, shift_id, cash_total)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![id, number, local_day, created_at, sale.to_string(), shift_id, cash_total],
         )
         .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;

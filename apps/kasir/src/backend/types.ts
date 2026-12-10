@@ -5,6 +5,54 @@ export interface Cashier {
   name: string;
 }
 
+export type Role = 'KASIR' | 'ADMIN';
+
+export interface StaffUser extends Cashier {
+  role: Role;
+}
+
+export interface Shift {
+  id: string;
+  cashierId: string;
+  cashierName: string;
+  openedAt: string;
+  openingCounted: Rupiah;
+}
+
+export interface StaffStatus {
+  hasAdmin: boolean;
+  users: StaffUser[];
+  currentShift: Shift | null;
+  /** Uang yang ditinggal di laci oleh shift terakhir; null bila belum pernah ada shift. */
+  previousDrawer: Rupiah | null;
+}
+
+export interface ShiftSummary {
+  shiftId: string;
+  openingCounted: Rupiah;
+  cashSales: Rupiah;
+  cashIn: Rupiah;
+  cashOut: Rupiah;
+  expectedCash: Rupiah;
+  transactions: number;
+}
+
+export interface ClosedShift {
+  countedCash: Rupiah;
+  expectedCash: Rupiah;
+  difference: Rupiah;
+  leftInDrawer: Rupiah;
+}
+
+export interface CloseShiftInput {
+  shiftId: string;
+  /** Jumlah lembar/keping per pecahan, kunci = nilai pecahan, misalnya { "100000": 2 }. */
+  notes: Record<string, number>;
+  leftInDrawer: Rupiah;
+  reason?: string;
+  approver?: { userId: string; pin: string };
+}
+
 export interface SaleItemRecord {
   productId: string;
   productName: string;
@@ -20,6 +68,8 @@ export interface SaleItemRecord {
 /** Transaksi yang disimpan lokal lalu dikirim ke server (idempoten lewat id). */
 export interface SaleRecord {
   id: string;
+  /** Shift yang sedang terbuka; transaksi ditolak bila shift sudah ditutup. */
+  shiftId?: string;
   createdAt: string;
   cashierId: string;
   cashierName: string;
@@ -49,4 +99,14 @@ export interface KasirBackend {
   printReceipt(lines: ReceiptLine[], openDrawer: boolean): Promise<void>;
   /** Jumlah transaksi yang belum terkirim ke server. */
   pendingSales(): Promise<number>;
+
+  // Akun dan shift. Semua aturan ditegakkan di sini (Rust), bukan hanya di layar.
+  staffStatus(): Promise<StaffStatus>;
+  createFirstAdmin(name: string, pin: string): Promise<StaffUser>;
+  addUser(input: { adminId: string; adminPin: string; name: string; pin: string; role: Role }): Promise<StaffUser>;
+  verifyPin(userId: string, pin: string): Promise<StaffUser>;
+  openShift(input: { cashierId: string; pin: string; counted: Rupiah; reason?: string }): Promise<Shift>;
+  shiftSummary(shiftId: string): Promise<ShiftSummary>;
+  addCashMovement(input: { shiftId: string; direction: 'IN' | 'OUT'; amount: Rupiah; reason: string }): Promise<void>;
+  closeShift(input: CloseShiftInput): Promise<ClosedShift>;
 }
