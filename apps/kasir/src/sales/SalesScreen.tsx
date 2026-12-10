@@ -352,8 +352,11 @@ export function SalesScreen({ backend, catalog, store, cashier, now = () => new 
           <span className="cashier">Kasir: {cashier.name}</span>
           <span className="clock">{clock.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</span>
           <span className={`status ${online ? 'online' : 'offline'}`}>
-            {online ? 'Online' : `Offline${pending > 0 ? `, ${pending} transaksi menunggu dikirim` : ''}`}
+            {online ? '● Online' : `● Offline${pending > 0 ? `, ${pending} transaksi menunggu dikirim` : ''}`}
           </span>
+          <button type="button" className="btn btn-topbar" disabled title="Segera: tutup shift">
+            <kbd>F10</kbd> Tutup Shift
+          </button>
         </div>
       </header>
 
@@ -472,7 +475,7 @@ export function SalesScreen({ backend, catalog, store, cashier, now = () => new 
                       <td>
                         <button
                           type="button"
-                          className="btn btn-red btn-small"
+                          className="btn btn-red-line btn-small"
                           aria-label={`Hapus ${line.product.name}`}
                           onClick={(event) => {
                             event.stopPropagation();
@@ -493,52 +496,40 @@ export function SalesScreen({ backend, catalog, store, cashier, now = () => new 
 
         <aside className="side">
           <div className="total-box">
-            <span>Total belanja</span>
+            <span>Total belanja · {summary.itemCount} barang</span>
             <strong data-testid="total">{formatRupiah(summary.total)}</strong>
-            <span className="item-count">{summary.itemCount} barang</span>
           </div>
           <button type="button" className="btn btn-green btn-pay" onClick={openPayment}>
             <kbd>F8</kbd> BAYAR
           </button>
-          <button type="button" className="btn btn-grey" onClick={holdCart}>
-            <kbd>F6</kbd> {cart.lines.length === 0 && held.length > 0 ? `Lanjutkan (${held.length})` : 'Tahan'}
+          <button type="button" className="btn btn-grey" onClick={() => setDialog({ kind: 'search', query: '' })}>
+            <kbd>F2</kbd> Cari Barang
           </button>
           <button
             type="button"
-            className="btn btn-red"
+            className="btn btn-grey"
+            disabled={!selected}
+            onClick={() => selected && setDialog({ kind: 'qty', key: selected.key })}
+          >
+            <kbd>F4</kbd> Ubah Jumlah
+          </button>
+          <button type="button" className="btn btn-grey" onClick={holdCart}>
+            <kbd>F6</kbd> {cart.lines.length === 0 && held.length > 0 ? `Lanjutkan (${held.length})` : 'Tahan Dulu'}
+          </button>
+          <button type="button" className="btn btn-grey" onClick={() => setDialog({ kind: 'priceSearch', query: '' })}>
+            <kbd>F9</kbd> Cek Harga
+          </button>
+          <div className="side-spacer" />
+          <button
+            type="button"
+            className="btn btn-red-line"
             disabled={cart.lines.length === 0}
             onClick={() => setDialog({ kind: 'confirmClear' })}
           >
             Hapus Semua
           </button>
-          <button type="button" className="btn btn-grey" onClick={() => setDialog({ kind: 'priceSearch', query: '' })}>
-            <kbd>F9</kbd> Cek Harga
-          </button>
         </aside>
       </main>
-
-      <footer className="fkeys">
-        <button type="button" className="btn btn-grey" onClick={() => setDialog({ kind: 'search', query: '' })}>
-          <kbd>F2</kbd> Cari Barang
-        </button>
-        <button
-          type="button"
-          className="btn btn-grey"
-          disabled={!selected}
-          onClick={() => selected && setDialog({ kind: 'qty', key: selected.key })}
-        >
-          <kbd>F4</kbd> Ubah Jumlah
-        </button>
-        <button type="button" className="btn btn-grey" onClick={holdCart}>
-          <kbd>F6</kbd> Tahan
-        </button>
-        <button type="button" className="btn btn-green" onClick={openPayment}>
-          <kbd>F8</kbd> Bayar
-        </button>
-        <button type="button" className="btn btn-grey" disabled title="Segera: tutup shift">
-          <kbd>F10</kbd> Tutup Shift
-        </button>
-      </footer>
 
       {dialog.kind === 'search' && (
         <SearchDialog
