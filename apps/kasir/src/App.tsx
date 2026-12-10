@@ -35,6 +35,9 @@ export function App({ backend: injected }: { backend?: KasirBackend }) {
   return (
     <div className="app-shell">
       {backend.kind === 'demo' && <div className="demo-banner">Mode demo: data contoh, struk tidak dicetak</div>}
+      {backend.kind === 'tauri' && backend.usesSampleData() && (
+        <div className="demo-banner">Mode coba: barang contoh. Data toko asli masuk setelah tersambung ke server.</div>
+      )}
       <SalesScreen backend={backend} catalog={loaded.catalog} store={loaded.store} cashier={DEMO_CASHIER} />
     </div>
   );

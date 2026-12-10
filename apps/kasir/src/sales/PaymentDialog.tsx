@@ -19,6 +19,9 @@ interface PaymentDialogProps {
   onClose: () => void;
 }
 
+/** Kembalian sebesar ini atau lebih perlu dipastikan kasir. */
+export const BIG_CHANGE = 100_000;
+
 const NON_CASH_TEXT: Record<'QRIS' | 'TRANSFER', string> = {
   QRIS: 'Minta pembeli scan QRIS toko',
   TRANSFER: 'Minta pembeli transfer ke rekening toko',
@@ -33,6 +36,13 @@ export function PaymentDialog({ total, busy, onFinish, onClose }: PaymentDialogP
   const [mode, setMode] = useState<Mode>('CASH');
   const [cashText, setCashText] = useState('');
   const [remainder, setRemainder] = useState<'QRIS' | 'TRANSFER' | null>(null);
+  const [bigChangeOk, setBigChangeOk] = useState(false);
+  const submittedRef = useRef(false);
+
+  // Bila penyimpanan gagal (busy kembali false), kasir boleh menekan Selesai lagi.
+  useEffect(() => {
+    if (!busy) submittedRef.current = false;
+  }, [busy]);
   const finishRef = useRef<HTMLButtonElement>(null);
   const focusFinishNext = useRef(false);
 
@@ -52,9 +62,18 @@ export function PaymentDialog({ total, busy, onFinish, onClose }: PaymentDialogP
   const shortBy = Math.max(0, total - cash);
   const nonCash: 'QRIS' | 'TRANSFER' | null = mode === 'CASH' ? (cash > 0 && shortBy > 0 ? remainder : null) : mode;
   const canFinish = !busy && (mode !== 'CASH' || cash >= total || (cash > 0 && remainder !== null));
+  // Kembalian Rp100.000 atau lebih berarti ada lembar uang yang tidak perlu:
+  // hampir pasti salah ketik (misalnya 500.000 padahal 50.000).
+  const bigChange = mode === 'CASH' && cash - total >= BIG_CHANGE;
+  const needsCheck = bigChange && !bigChangeOk;
 
   const finish = () => {
-    if (!canFinish) return;
+    if (!canFinish || submittedRef.current) return;
+    if (needsCheck) {
+      setBigChangeOk(true);
+      return;
+    }
+    submittedRef.current = true;
     onFinish(settlePayment(total, cash, nonCash));
   };
 
@@ -112,6 +131,7 @@ export function PaymentDialog({ total, busy, onFinish, onClose }: PaymentDialogP
                 onChange={(event) => {
                   setCashText(event.target.value.replace(/\D/g, '').slice(0, 10));
                   setRemainder(null);
+                  setBigChangeOk(false);
                 }}
               />
             </label>
@@ -134,9 +154,16 @@ export function PaymentDialog({ total, busy, onFinish, onClose }: PaymentDialogP
             </div>
 
             {cash >= total && cash > 0 && (
-              <div className="change" data-testid="change">
-                <span>Kembalian</span>
-                <strong>{formatRupiah(cash - total)}</strong>
+              <div className={`change ${bigChange ? 'change-warning' : ''}`} data-testid="change">
+                <div className="change-row">
+                  <span>Kembalian</span>
+                  <strong>{formatRupiah(cash - total)}</strong>
+                </div>
+                {bigChange && (
+                  <p className="change-alert" role="alert">
+                    Kembalian sangat besar. Periksa lagi uang yang diterima: benar {formatRupiah(cash)}?
+                  </p>
+                )}
               </div>
             )}
 
@@ -173,7 +200,11 @@ export function PaymentDialog({ total, busy, onFinish, onClose }: PaymentDialogP
         )}
 
         <button type="submit" className="btn btn-green btn-block btn-finish" disabled={!canFinish} ref={finishRef}>
-          {nonCash ? 'Enter Sudah diterima, Selesai' : 'Enter Selesai'}
+          {nonCash
+            ? 'Enter Sudah diterima, Selesai'
+            : bigChangeOk && bigChange
+              ? `Enter Ya, uang ${formatRupiah(cash)} benar`
+              : 'Enter Selesai'}
         </button>
       </form>
     </Modal>

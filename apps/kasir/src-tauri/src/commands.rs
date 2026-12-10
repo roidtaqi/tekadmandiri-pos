@@ -27,6 +27,18 @@ pub fn load_catalog(state: State<'_, AppState>) -> Result<Vec<Value>, String> {
     state.db.lock().map_err(err)?.load_catalog().map_err(err)
 }
 
+/// Mengisi data barang contoh, hanya bila belum ada barang sama sekali.
+/// Dipakai untuk mencoba aplikasi sebelum tersambung ke server.
+#[tauri::command]
+pub fn seed_sample_catalog(state: State<'_, AppState>, products: Vec<Value>) -> Result<bool, String> {
+    let mut db = state.db.lock().map_err(err)?;
+    if !db.load_catalog().map_err(err)?.is_empty() {
+        return Ok(false);
+    }
+    db.replace_catalog(&products, &chrono::Local::now().to_rfc3339()).map_err(err)?;
+    Ok(true)
+}
+
 #[tauri::command]
 pub fn get_store(state: State<'_, AppState>) -> Result<StoreInfo, String> {
     state.db.lock().map_err(err)?.store().map_err(err)
@@ -48,4 +60,98 @@ pub fn print_receipt(state: State<'_, AppState>, lines: Vec<ReceiptLine>, open_d
 #[tauri::command]
 pub fn pending_sales(state: State<'_, AppState>) -> Result<i64, String> {
     state.db.lock().map_err(err)?.pending_sales().map_err(err)
+}
+
+// ---- Akun dan shift (staff.rs) ----
+
+use crate::staff::{ClosedShift, Role, Shift, ShiftSummary, User};
+use std::collections::BTreeMap;
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StaffStatus {
+    has_admin: bool,
+    users: Vec<User>,
+    current_shift: Option<Shift>,
+    previous_drawer: Option<i64>,
+}
+
+#[tauri::command]
+pub fn staff_status(state: State<'_, AppState>) -> Result<StaffStatus, String> {
+    let db = state.db.lock().map_err(err)?;
+    Ok(StaffStatus {
+        has_admin: db.has_admin()?,
+        users: db.list_users()?,
+        current_shift: db.current_shift()?,
+        previous_drawer: db.previous_drawer()?,
+    })
+}
+
+#[tauri::command]
+pub fn create_first_admin(state: State<'_, AppState>, name: String, pin: String) -> Result<User, String> {
+    state.db.lock().map_err(err)?.create_first_admin(&name, &pin)
+}
+
+#[tauri::command]
+pub fn add_user(
+    state: State<'_, AppState>,
+    admin_id: String,
+    admin_pin: String,
+    name: String,
+    pin: String,
+    role: Role,
+) -> Result<User, String> {
+    state.db.lock().map_err(err)?.add_user(&admin_id, &admin_pin, &name, &pin, role)
+}
+
+#[tauri::command]
+pub fn verify_pin(state: State<'_, AppState>, user_id: String, pin: String) -> Result<User, String> {
+    state.db.lock().map_err(err)?.verify_pin(&user_id, &pin)
+}
+
+#[tauri::command]
+pub fn open_shift(
+    state: State<'_, AppState>,
+    cashier_id: String,
+    pin: String,
+    counted: i64,
+    reason: Option<String>,
+) -> Result<Shift, String> {
+    state.db.lock().map_err(err)?.open_shift(&cashier_id, &pin, counted, reason.as_deref())
+}
+
+#[tauri::command]
+pub fn shift_summary(state: State<'_, AppState>, shift_id: String) -> Result<ShiftSummary, String> {
+    state.db.lock().map_err(err)?.shift_summary(&shift_id)
+}
+
+#[tauri::command]
+pub fn add_cash_movement(
+    state: State<'_, AppState>,
+    shift_id: String,
+    direction: String,
+    amount: i64,
+    reason: String,
+) -> Result<(), String> {
+    state.db.lock().map_err(err)?.add_cash_movement(&shift_id, &direction, amount, &reason)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Approver {
+    user_id: String,
+    pin: String,
+}
+
+#[tauri::command]
+pub fn close_shift(
+    state: State<'_, AppState>,
+    shift_id: String,
+    notes: BTreeMap<String, i64>,
+    left_in_drawer: i64,
+    reason: Option<String>,
+    approver: Option<Approver>,
+) -> Result<ClosedShift, String> {
+    let approver = approver.as_ref().map(|a| (a.user_id.as_str(), a.pin.as_str()));
+    state.db.lock().map_err(err)?.close_shift(&shift_id, &notes, left_in_drawer, reason.as_deref(), approver)
 }

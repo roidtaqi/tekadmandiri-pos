@@ -17,6 +17,7 @@ import {
 } from '@tm/core';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { Cashier, KasirBackend, SaleRecord } from '../backend';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { playError, playOk } from '../ui/sound';
 import { HeldDialog, type HeldCart } from './HeldDialog';
 import { PaymentDialog } from './PaymentDialog';
@@ -31,11 +32,14 @@ type Dialog =
   | { kind: 'price'; product: Product }
   | { kind: 'qty'; key: string }
   | { kind: 'pay' }
-  | { kind: 'held' };
+  | { kind: 'held' }
+  | { kind: 'confirmClear' };
 
 interface Notice {
   tone: 'error' | 'info';
   text: string;
+  /** Keranjang sebelum barang dihapus, untuk tombol Batalkan. */
+  undo?: Cart;
 }
 
 interface Finished {
@@ -68,6 +72,8 @@ export function SalesScreen({ backend, catalog, store, cashier, now = () => new 
   const [online, setOnline] = useState(() => navigator.onLine);
   const [clock, setClock] = useState(now);
   const scanRef = useRef<HTMLInputElement>(null);
+  // Penjaga agar Enter dua kali cepat tidak menyimpan transaksi dua kali.
+  const savingRef = useRef(false);
   const lineRefs = useRef(new Map<string, HTMLTableRowElement>());
 
   const barcodeIndex = useMemo(() => buildBarcodeIndex(catalog), [catalog]);
@@ -107,6 +113,27 @@ export function SalesScreen({ backend, catalog, store, cashier, now = () => new 
   const updateCart = (next: Cart) => {
     setCart(next);
     setSelectedKey(next.lastKey);
+  };
+
+  /** Menghapus barang, dengan kesempatan membatalkan lewat tombol atau Ctrl+Z. */
+  const removeWithUndo = (next: Cart, text: string) => {
+    const before = cart;
+    updateCart(next);
+    setNotice({ tone: 'info', text: `${text} Salah hapus? Tekan Batalkan.`, undo: before });
+  };
+
+  const changeQtyWithUndo = (key: string, delta: number) => {
+    const next = changeQty(cart, key, delta);
+    const line = cart.lines.find((item) => item.key === key);
+    if (line && next.lines.length < cart.lines.length) removeWithUndo(next, `${line.product.name} dihapus.`);
+    else updateCart(next);
+  };
+
+  const undoRemoval = () => {
+    if (!notice?.undo) return;
+    updateCart(notice.undo);
+    setNotice(null);
+    focusScan();
   };
 
   const startNewIfFinished = () => {
@@ -183,6 +210,8 @@ export function SalesScreen({ backend, catalog, store, cashier, now = () => new 
   };
 
   const finishSale = async (payment: PaymentResult) => {
+    if (savingRef.current) return;
+    savingRef.current = true;
     setBusy(true);
     const createdAt = now();
     const sale: SaleRecord = {
@@ -211,6 +240,7 @@ export function SalesScreen({ backend, catalog, store, cashier, now = () => new 
     try {
       ({ receiptNumber } = await backend.saveSale(sale));
     } catch (error) {
+      savingRef.current = false;
       setBusy(false);
       playError();
       setNotice({ tone: 'error', text: `Transaksi gagal disimpan: ${String(error)}. Coba tekan Selesai lagi.` });
@@ -220,6 +250,7 @@ export function SalesScreen({ backend, catalog, store, cashier, now = () => new 
     updateCart(emptyCart);
     setDialog({ kind: 'none' });
     setFinished({ receiptNumber, total: sale.total, change: sale.change, cashReceived: sale.cashReceived });
+    savingRef.current = false;
     setBusy(false);
     focusScan();
 
@@ -266,14 +297,18 @@ export function SalesScreen({ backend, catalog, store, cashier, now = () => new 
         F6: holdCart,
         F8: openPayment,
         F9: () => setDialog({ kind: 'priceSearch', query: '' }),
-        Delete: () => {
-          if (selected) updateCart(removeLine(cart, selected.key));
-        },
       };
       const scanEmpty = (scanRef.current?.value ?? '') === '';
+      // Delete, + dan - hanya untuk barang terpilih bila kasir tidak sedang mengetik di kolom scan.
       if (scanEmpty && selected) {
+        keys.Delete = () => removeWithUndo(removeLine(cart, selected.key), `${selected.product.name} dihapus.`);
         keys['+'] = () => updateCart(changeQty(cart, selected.key, 1));
-        keys['-'] = () => updateCart(changeQty(cart, selected.key, -1));
+        keys['-'] = () => changeQtyWithUndo(selected.key, -1);
+      }
+      if (notice?.undo && event.ctrlKey && event.key.toLowerCase() === 'z') {
+        event.preventDefault();
+        undoRemoval();
+        return;
       }
       if (summary.lines.length > 0) {
         const index = summary.lines.findIndex((line) => line.key === selectedKey);
@@ -325,6 +360,11 @@ export function SalesScreen({ backend, catalog, store, cashier, now = () => new 
       {notice && (
         <div className={`notice notice-${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'}>
           {notice.text}
+          {notice.undo && (
+            <button type="button" className="btn btn-grey btn-undo" onClick={undoRemoval}>
+              <kbd>Ctrl+Z</kbd> Batalkan
+            </button>
+          )}
         </div>
       )}
 
@@ -397,7 +437,7 @@ export function SalesScreen({ backend, catalog, store, cashier, now = () => new 
                             aria-label={`Kurangi ${line.product.name}`}
                             onClick={(event) => {
                               event.stopPropagation();
-                              updateCart(changeQty(cart, line.key, -1));
+                              changeQtyWithUndo(line.key, -1);
                             }}
                           >
                             −
@@ -436,7 +476,7 @@ export function SalesScreen({ backend, catalog, store, cashier, now = () => new 
                           aria-label={`Hapus ${line.product.name}`}
                           onClick={(event) => {
                             event.stopPropagation();
-                            updateCart(removeLine(cart, line.key));
+                            removeWithUndo(removeLine(cart, line.key), `${line.product.name} dihapus.`);
                             focusScan();
                           }}
                         >
@@ -467,11 +507,7 @@ export function SalesScreen({ backend, catalog, store, cashier, now = () => new 
             type="button"
             className="btn btn-red"
             disabled={cart.lines.length === 0}
-            onClick={() => {
-              updateCart(emptyCart);
-              setNotice({ tone: 'info', text: 'Keranjang dikosongkan.' });
-              focusScan();
-            }}
+            onClick={() => setDialog({ kind: 'confirmClear' })}
           >
             Hapus Semua
           </button>
@@ -535,14 +571,29 @@ export function SalesScreen({ backend, catalog, store, cashier, now = () => new 
           }}
         />
       )}
+      {dialog.kind === 'confirmClear' && (
+        <ConfirmDialog
+          title="Kosongkan keranjang?"
+          message={`Semua ${summary.itemCount} barang (${formatRupiah(summary.total)}) akan dihapus dari keranjang.`}
+          confirmLabel="Ya, kosongkan"
+          onClose={closeDialog}
+          onConfirm={() => {
+            removeWithUndo(emptyCart, 'Keranjang dikosongkan.');
+            closeDialog();
+          }}
+        />
+      )}
       {dialog.kind === 'qty' && qtyLine && (
         <QtyDialog
           productName={qtyLine.product.name}
           unitName={qtyLine.unitName}
+          unitContents={qtyLine.product.units[qtyLine.unitIndex]!.contents}
+          stock={qtyLine.product.stock}
           initialQty={qtyLine.qty}
           onClose={closeDialog}
           onSave={(qty) => {
-            updateCart(setQty(cart, qtyLine.key, qty));
+            if (qty === 0) removeWithUndo(removeLine(cart, qtyLine.key), `${qtyLine.product.name} dihapus.`);
+            else updateCart(setQty(cart, qtyLine.key, qty));
             closeDialog();
           }}
         />

@@ -1,4 +1,5 @@
 import type { Product, ReceiptLine, ReceiptStore } from '@tm/core';
+import { createDemoStaff } from './demoStaff';
 import type { KasirBackend, SaleRecord, SavedSale } from './types';
 
 function product(
@@ -74,7 +75,10 @@ export const demoStore: ReceiptStore = {
   hasLogo: false,
 };
 
-export function createDemoBackend(products: Product[] = demoProducts): KasirBackend & {
+export function createDemoBackend(
+  products: Product[] = demoProducts,
+  options: { seedUsers?: boolean } = { seedUsers: true },
+): KasirBackend & {
   sales: SaleRecord[];
   printed: { lines: ReceiptLine[]; openDrawer: boolean }[];
 } {
@@ -82,6 +86,7 @@ export function createDemoBackend(products: Product[] = demoProducts): KasirBack
   const printed: { lines: ReceiptLine[]; openDrawer: boolean }[] = [];
   return {
     kind: 'demo',
+    usesSampleData: () => true,
     sales,
     printed,
     loadCatalog: async () => products,
@@ -95,5 +100,6 @@ export function createDemoBackend(products: Product[] = demoProducts): KasirBack
       printed.push({ lines, openDrawer });
     },
     pendingSales: async () => sales.length,
+    ...createDemoStaff(sales, options),
   };
 }

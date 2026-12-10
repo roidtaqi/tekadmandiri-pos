@@ -1,5 +1,5 @@
 import { receiptToText } from '@tm/core';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { createDemoBackend, demoProducts, demoStore } from '../backend/demo';
@@ -157,5 +157,87 @@ describe('layar penjualan', () => {
     const { user } = setup();
     await user.keyboard('{F8}');
     expect(screen.getByRole('alert')).toHaveTextContent('Keranjang masih kosong');
+  });
+
+  it('saves only once when Enter is pressed twice quickly', async () => {
+    const { backend, user, scanCode } = setup();
+    await scanCode(AQUA);
+    await user.keyboard('{F8}');
+    await user.type(screen.getByLabelText('Uang diterima'), '5000');
+    const form = screen.getByRole('button', { name: /Selesai/ }).closest('form')!;
+    // Dua kali submit sebelum layar sempat diperbarui (Enter ditekan sangat cepat).
+    act(() => {
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+    });
+    await waitFor(() => expect(backend.printed).toHaveLength(1));
+    expect(backend.sales).toHaveLength(1);
+  });
+
+  it('asks before emptying the cart, with No as the default', async () => {
+    const { user, scanCode } = setup();
+    await scanCode(AQUA);
+    await user.click(screen.getByRole('button', { name: 'Hapus Semua' }));
+    const dialog = screen.getByRole('dialog', { name: 'Kosongkan keranjang?' });
+    expect(within(dialog).getByRole('button', { name: 'Tidak' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(screen.getAllByTestId('cart-line')).toHaveLength(1);
+
+    await user.click(screen.getByRole('button', { name: 'Hapus Semua' }));
+    await user.click(screen.getByRole('button', { name: 'Ya, kosongkan' }));
+    expect(screen.queryAllByTestId('cart-line')).toHaveLength(0);
+    await user.click(screen.getByRole('button', { name: /Batalkan/ }));
+    expect(screen.getAllByTestId('cart-line')).toHaveLength(1);
+  });
+
+  it('undoes a removed item with Ctrl+Z', async () => {
+    const { user, scanCode } = setup();
+    await scanCode(AQUA);
+    await scanCode(INDOMIE);
+    await user.click(screen.getByLabelText('Hapus Aqua Botol 600ml'));
+    expect(screen.getAllByTestId('cart-line')).toHaveLength(1);
+    expect(screen.getByRole('status')).toHaveTextContent('Aqua Botol 600ml dihapus.');
+    await user.keyboard('{Control>}z{/Control}');
+    expect(screen.getAllByTestId('cart-line')).toHaveLength(2);
+  });
+
+  it('does not delete an item while the cashier is typing in the scan field', async () => {
+    const { user, scan, scanCode } = setup();
+    await scanCode(AQUA);
+    await user.type(scan, '123');
+    await user.keyboard('{Delete}');
+    expect(screen.getAllByTestId('cart-line')).toHaveLength(1);
+    await user.clear(scan);
+    await user.keyboard('{Delete}');
+    expect(screen.queryAllByTestId('cart-line')).toHaveLength(0);
+  });
+
+  it('asks again for a large quantity', async () => {
+    const { user, scanCode } = setup();
+    await scanCode(AQUA);
+    await user.click(screen.getByLabelText('Jumlah Aqua Botol 600ml'));
+    const dialog = screen.getByRole('dialog', { name: 'Ubah Jumlah' });
+    const qty = within(dialog).getByRole('textbox');
+    await user.clear(qty);
+    await user.type(qty, '1000{Enter}');
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Jumlah 1000 PCS cukup banyak. Stok tercatat hanya 100 PCS.');
+    expect(screen.getByTestId('total')).toHaveTextContent('Rp4.000');
+    await user.keyboard('{Enter}');
+    expect(screen.getByTestId('total')).toHaveTextContent('Rp4.000.000');
+  });
+
+  it('asks again when the change is suspiciously large', async () => {
+    const { backend, user, scanCode } = setup();
+    await scanCode(INDOMIE);
+    await scanCode(AQUA);
+    await user.keyboard('{F8}');
+    await user.type(screen.getByLabelText('Uang diterima'), '500000');
+    expect(screen.getByRole('alert')).toHaveTextContent('Periksa lagi uang yang diterima');
+    await user.keyboard('{Enter}');
+    expect(backend.sales).toHaveLength(0);
+    expect(screen.getByRole('button', { name: /Ya, uang Rp500.000 benar/ })).toBeInTheDocument();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(backend.sales).toHaveLength(1));
+    expect(backend.sales[0]!.change).toBe(492_500);
   });
 });

@@ -1,0 +1,57 @@
+name: Installer kasir (Windows)
+
+# Membuat installer .exe aplikasi kasir.
+# - Pull request yang mengubah aplikasi kasir: installer bisa diunduh dari halaman run (Artifacts).
+# - Jalankan manual dari tab Actions (atau push tag kasir-v*): installer ditaruh di halaman Releases.
+on:
+  pull_request:
+    paths: ["apps/kasir/**", "packages/core/**", ".github/workflows/release-kasir.yml"]
+  workflow_dispatch:
+  push:
+    tags: ["kasir-v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/kasir/src-tauri
+      - run: npm ci
+
+      - name: Build installer (tanpa rilis)
+        if: github.event_name == 'pull_request'
+        uses: tauri-apps/tauri-action@v0
+        with:
+          projectPath: apps/kasir
+
+      - name: Build installer dan buat rilis
+        if: github.event_name != 'pull_request'
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: apps/kasir
+          tagName: kasir-v__VERSION__-coba${{ github.run_number }}
+          releaseName: "Kasir Tekad Mandiri v__VERSION__ (coba ${{ github.run_number }})"
+          releaseBody: |
+            Installer aplikasi kasir untuk Windows 10/11.
+            Unduh file yang namanya berakhiran setup.exe di bawah, lalu jalankan.
+            Versi coba: berisi barang contoh, belum tersambung ke server, printer belum diatur.
+          prerelease: true
+          releaseDraft: false
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-kasir-windows
+          path: apps/kasir/src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
