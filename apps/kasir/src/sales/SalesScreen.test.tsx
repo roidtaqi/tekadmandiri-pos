@@ -1,0 +1,161 @@
+import { receiptToText } from '@tm/core';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import { createDemoBackend, demoProducts, demoStore } from '../backend/demo';
+import { SalesScreen } from './SalesScreen';
+
+const INDOMIE = '089686010947';
+const INDOMIE_DUS = '189686010944';
+const AQUA = '8886008101053';
+
+function setup() {
+  const backend = createDemoBackend();
+  const user = userEvent.setup();
+  render(
+    <SalesScreen
+      backend={backend}
+      catalog={demoProducts}
+      store={demoStore}
+      cashier={{ id: 'k1', name: 'Siti' }}
+      now={() => new Date(2026, 11, 10, 9, 0)}
+    />,
+  );
+  const scan = screen.getByLabelText('Scan barcode');
+  const scanCode = (code: string) => user.type(scan, `${code}{Enter}`);
+  return { backend, user, scan, scanCode };
+}
+
+describe('layar penjualan', () => {
+  it('starts with the scan field focused', () => {
+    const { scan } = setup();
+    expect(scan).toHaveFocus();
+    expect(screen.getByText('Keranjang kosong')).toBeInTheDocument();
+  });
+
+  it('adds scanned items, merges repeats and shows the total', async () => {
+    const { scanCode } = setup();
+    await scanCode(INDOMIE);
+    await scanCode(INDOMIE);
+    await scanCode(AQUA);
+    const lines = screen.getAllByTestId('cart-line');
+    expect(lines).toHaveLength(2);
+    expect(within(lines[0]!).getByText('2 PCS')).toBeInTheDocument();
+    expect(screen.getByTestId('total')).toHaveTextContent('Rp11.000');
+  });
+
+  it('switches to the wholesale price automatically', async () => {
+    const { user, scanCode } = setup();
+    await scanCode(INDOMIE);
+    await user.click(screen.getByLabelText('Jumlah Indomie Goreng 85g'));
+    const qty = within(screen.getByRole('dialog', { name: 'Ubah Jumlah' })).getByRole('textbox');
+    await user.clear(qty);
+    await user.type(qty, '12{Enter}');
+    expect(screen.getByText('Harga grosir')).toBeInTheDocument();
+    expect(screen.getByTestId('total')).toHaveTextContent('Rp39.600');
+  });
+
+  it('scans a carton barcode as its own unit', async () => {
+    const { scanCode } = setup();
+    await scanCode(INDOMIE_DUS);
+    expect(screen.getByText('1 DUS')).toBeInTheDocument();
+    expect(screen.getByTestId('total')).toHaveTextContent('Rp150.000');
+  });
+
+  it('explains an unknown barcode with a way out', async () => {
+    const { scanCode } = setup();
+    await scanCode('999');
+    expect(screen.getByRole('alert')).toHaveTextContent('Barcode 999 tidak ditemukan. Tekan F2 untuk cari berdasarkan nama.');
+  });
+
+  it('opens search when a name is typed in the scan field', async () => {
+    const { user, scanCode } = setup();
+    await scanCode('gula');
+    const dialog = screen.getByRole('dialog', { name: 'Cari Barang' });
+    expect(within(dialog).getByText('Gulaku Gula Pasir 1kg')).toBeInTheDocument();
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByTestId('total')).toHaveTextContent('Rp18.500');
+  });
+
+  it('removes an item and changes quantity with + and -', async () => {
+    const { user, scanCode } = setup();
+    await scanCode(AQUA);
+    await user.click(screen.getByLabelText('Tambah Aqua Botol 600ml'));
+    expect(screen.getByTestId('total')).toHaveTextContent('Rp8.000');
+    await user.click(screen.getByLabelText('Hapus Aqua Botol 600ml'));
+    expect(screen.queryAllByTestId('cart-line')).toHaveLength(0);
+  });
+
+  it('pays cash with F8, shows change, saves, prints and opens the drawer', async () => {
+    const { backend, user, scanCode } = setup();
+    await scanCode(INDOMIE);
+    await scanCode(AQUA);
+    await user.keyboard('{F8}');
+    const dialog = screen.getByRole('dialog', { name: 'Bayar' });
+    await user.click(within(dialog).getByRole('button', { name: 'Rp10.000' }));
+    expect(within(dialog).getByTestId('change')).toHaveTextContent('Rp2.500');
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => expect(backend.printed).toHaveLength(1));
+    expect(screen.getByTestId('finished')).toHaveTextContent('Rp2.500');
+    expect(backend.sales[0]).toMatchObject({ total: 7_500, cashReceived: 10_000, change: 2_500, cashierName: 'Siti' });
+    expect(backend.printed[0]!.openDrawer).toBe(true);
+    expect(receiptToText(backend.printed[0]!.lines)).toContain('Kembali                    2.500');
+    await waitFor(() => expect(screen.getByLabelText('Scan barcode')).toHaveFocus());
+  });
+
+  it('pays QRIS without opening the drawer', async () => {
+    const { backend, user, scanCode } = setup();
+    await scanCode(AQUA);
+    await user.keyboard('{F8}');
+    await user.click(screen.getByRole('button', { name: 'QRIS' }));
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(backend.printed).toHaveLength(1));
+    expect(backend.sales[0]!.payments).toEqual([{ method: 'QRIS', amount: 4_000 }]);
+    expect(backend.printed[0]!.openDrawer).toBe(false);
+  });
+
+  it('splits short cash with QRIS', async () => {
+    const { backend, user, scanCode } = setup();
+    await scanCode(INDOMIE_DUS);
+    await user.keyboard('{F8}');
+    await user.type(screen.getByLabelText('Uang diterima'), '100000');
+    const finish = screen.getByRole('button', { name: /Selesai/ });
+    expect(finish).toBeDisabled();
+    await user.click(within(screen.getByText(/Uang kurang/).parentElement!).getByRole('button', { name: 'QRIS' }));
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(backend.sales).toHaveLength(1));
+    expect(backend.sales[0]!.payments).toEqual([
+      { method: 'CASH', amount: 100_000 },
+      { method: 'QRIS', amount: 50_000 },
+    ]);
+  });
+
+  it('holds a cart and resumes it with F6', async () => {
+    const { user, scanCode } = setup();
+    await scanCode(AQUA);
+    await user.keyboard('{F6}');
+    expect(screen.getByText('Keranjang kosong')).toBeInTheDocument();
+    await user.keyboard('{F6}');
+    await user.click(screen.getByRole('button', { name: 'Lanjutkan' }));
+    expect(screen.getByTestId('total')).toHaveTextContent('Rp4.000');
+  });
+
+  it('checks a price with F9 without adding to the cart', async () => {
+    const { user } = setup();
+    await user.keyboard('{F9}');
+    await user.keyboard('indomie{Enter}');
+    const dialog = screen.getByRole('dialog', { name: 'Cek Harga' });
+    expect(within(dialog).getByText('12 atau lebih')).toBeInTheDocument();
+    expect(within(dialog).getByText('Rp3.300')).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.getByText('Keranjang kosong')).toBeInTheDocument();
+  });
+
+  it('refuses to pay an empty cart', async () => {
+    const { user } = setup();
+    await user.keyboard('{F8}');
+    expect(screen.getByRole('alert')).toHaveTextContent('Keranjang masih kosong');
+  });
+});
