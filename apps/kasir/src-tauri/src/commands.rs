@@ -27,6 +27,18 @@ pub fn load_catalog(state: State<'_, AppState>) -> Result<Vec<Value>, String> {
     state.db.lock().map_err(err)?.load_catalog().map_err(err)
 }
 
+/// Mengisi data barang contoh, hanya bila belum ada barang sama sekali.
+/// Dipakai untuk mencoba aplikasi sebelum tersambung ke server.
+#[tauri::command]
+pub fn seed_sample_catalog(state: State<'_, AppState>, products: Vec<Value>) -> Result<bool, String> {
+    let mut db = state.db.lock().map_err(err)?;
+    if !db.load_catalog().map_err(err)?.is_empty() {
+        return Ok(false);
+    }
+    db.replace_catalog(&products, &chrono::Local::now().to_rfc3339()).map_err(err)?;
+    Ok(true)
+}
+
 #[tauri::command]
 pub fn get_store(state: State<'_, AppState>) -> Result<StoreInfo, String> {
     state.db.lock().map_err(err)?.store().map_err(err)

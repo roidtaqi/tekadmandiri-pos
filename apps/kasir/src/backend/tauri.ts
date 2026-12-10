@@ -1,12 +1,26 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { Product, ReceiptLine, ReceiptStore } from '@tm/core';
+import { demoProducts } from './demo';
 import type { KasirBackend, SaleRecord, SavedSale } from './types';
+
+/** id semua barang contoh, untuk mengenali bila katalog masih data contoh. */
+const SAMPLE_IDS = new Set(demoProducts.map((product) => product.id));
 
 /** Jembatan ke perintah Rust di src-tauri/src/commands.rs. */
 export function createTauriBackend(): KasirBackend {
+  let sample = false;
   return {
     kind: 'tauri',
-    loadCatalog: () => invoke<Product[]>('load_catalog'),
+    usesSampleData: () => sample,
+    async loadCatalog() {
+      let products = await invoke<Product[]>('load_catalog');
+      // Sebelum tersambung ke server, isi barang contoh agar aplikasi bisa dicoba.
+      if (products.length === 0 && (await invoke<boolean>('seed_sample_catalog', { products: demoProducts }))) {
+        products = await invoke<Product[]>('load_catalog');
+      }
+      sample = products.length > 0 && products.every((product) => SAMPLE_IDS.has(product.id));
+      return products;
+    },
     getStore: () => invoke<ReceiptStore>('get_store'),
     saveSale: (sale: SaleRecord) => invoke<SavedSale>('save_sale', { sale }),
     printReceipt: (lines: ReceiptLine[], openDrawer: boolean) =>

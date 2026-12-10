@@ -40,6 +40,8 @@ export interface SavedSale {
  */
 export interface KasirBackend {
   kind: 'tauri' | 'demo';
+  /** true bila barang yang tampil adalah data contoh, bukan data toko. */
+  usesSampleData(): boolean;
   loadCatalog(): Promise<Product[]>;
   getStore(): Promise<ReceiptStore>;
   saveSale(sale: SaleRecord): Promise<SavedSale>;

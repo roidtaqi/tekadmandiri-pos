@@ -88,8 +88,7 @@ impl Db {
             .collect()
     }
 
-    /// Mengganti salinan produk dengan data terbaru dari server.
-    #[allow(dead_code)] // Dipakai sinkronisasi katalog dari server (tahap berikutnya).
+    /// Mengganti salinan produk dengan data terbaru dari server (atau data contoh).
     pub fn replace_catalog(&mut self, products: &[Value], updated_at: &str) -> rusqlite::Result<()> {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM products", [])?;

@@ -82,6 +82,7 @@ export function createDemoBackend(products: Product[] = demoProducts): KasirBack
   const printed: { lines: ReceiptLine[]; openDrawer: boolean }[] = [];
   return {
     kind: 'demo',
+    usesSampleData: () => true,
     sales,
     printed,
     loadCatalog: async () => products,

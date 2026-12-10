@@ -18,6 +18,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::load_catalog,
+            commands::seed_sample_catalog,
             commands::get_store,
             commands::save_sale,
             commands::print_receipt,
