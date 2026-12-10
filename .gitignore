@@ -1,0 +1,9 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+apps/kasir/src-tauri/target/
+apps/kasir/src-tauri/gen/
+coverage/
