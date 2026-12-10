@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Izin jendela kasir utama",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}
