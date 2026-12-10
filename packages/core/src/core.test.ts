@@ -102,8 +102,21 @@ describe('pembayaran', () => {
 
   it('suggests quick cash buttons', () => {
     expect(quickCashOptions(37_500)).toEqual([37_500, 40_000, 50_000, 100_000]);
-    expect(quickCashOptions(3_500)).toEqual([3_500, 5_000, 10_000, 20_000]);
-    expect(quickCashOptions(100_000)).toEqual([100_000]);
+    expect(quickCashOptions(63_000)).toEqual([63_000, 64_000, 65_000, 70_000, 80_000, 100_000]);
+    expect(quickCashOptions(7_500)).toEqual([7_500, 8_000, 9_000, 10_000, 20_000, 50_000, 100_000]);
+    expect(quickCashOptions(18_500)).toEqual([18_500, 19_000, 20_000, 50_000, 100_000]);
+    expect(quickCashOptions(235_000)).toEqual([235_000, 240_000, 250_000, 300_000]);
+    expect(quickCashOptions(0)).toEqual([]);
+  });
+
+  it('only suggests piles of notes where every note is needed', () => {
+    for (const total of [1_500, 12_300, 37_500, 63_000, 99_900, 148_000, 1_234_500]) {
+      for (const amount of quickCashOptions(total, 50).slice(1)) {
+        expect(amount).toBeGreaterThan(total);
+        expect(amount % 1_000).toBe(0);
+        expect(amount - total).toBeLessThan(100_000);
+      }
+    }
   });
 });
 

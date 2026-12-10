@@ -47,20 +47,64 @@ export function settlePayment(
   return { parts, cashReceived, change: 0, opensDrawer: cashReceived > 0 };
 }
 
-const NOTES: readonly Rupiah[] = [5_000, 10_000, 20_000, 50_000, 100_000];
+/**
+ * Pecahan uang kertas yang biasa dipakai pembeli. Koin 100, 200, 500 dan
+ * Rp1.000 sengaja tidak dipakai karena jarang dipakai untuk membayar.
+ */
+export const CASH_NOTES: readonly Rupiah[] = [2_000, 5_000, 10_000, 20_000, 50_000, 100_000];
+
+const UNIT = 1_000;
+const LARGEST = 100_000;
+/** Pembeli jarang menyerahkan lebih dari 4 lembar pecahan di bawah Rp100.000. */
+const MAX_SMALL_NOTES = 4;
 
 /**
- * Tombol uang cepat di layar bayar: Uang Pas, lalu nominal pecahan yang
- * masuk akal (lebih dari total), misalnya total 37.500 -> 40.000, 50.000, 100.000.
+ * Jumlah lembar paling sedikit di bawah Rp100.000 untuk membentuk `amount`
+ * dari pecahan `notes` (lembar Rp100.000 tidak dihitung). Infinity bila tidak bisa.
  */
-export function quickCashOptions(total: Rupiah, limit = 4): Rupiah[] {
-  if (total <= 0) return [];
-  const options = new Set<Rupiah>([total]);
-
-  for (const note of NOTES) {
-    const roundedUp = Math.ceil(total / note) * note;
-    if (roundedUp > total) options.add(roundedUp);
+function smallNotesNeeded(amount: Rupiah, notes: readonly Rupiah[]): number {
+  if (amount % UNIT !== 0) return Infinity;
+  const small = notes.filter((note) => note < LARGEST).map((note) => note / UNIT);
+  const useLargest = notes.includes(LARGEST);
+  // Cukup cek bagian kecil sampai dua lembar Rp100.000; sisanya pasti lembar Rp100.000.
+  const maxSmall = Math.min(amount, (amount % LARGEST) + 2 * LARGEST) / UNIT;
+  const best = new Array<number>(maxSmall + 1).fill(Infinity);
+  best[0] = 0;
+  for (let value = 1; value <= maxSmall; value++) {
+    for (const step of small) {
+      if (step <= value && best[value - step]! + 1 < best[value]!) best[value] = best[value - step]! + 1;
+    }
   }
+  let result = Infinity;
+  for (let part = maxSmall; part >= 0; part--) {
+    const rest = amount / UNIT - part;
+    if (rest % (LARGEST / UNIT) !== 0 || (rest > 0 && !useLargest)) continue;
+    result = Math.min(result, best[part]!);
+  }
+  return result;
+}
 
-  return [...options].sort((a, b) => a - b).slice(0, limit);
+/**
+ * Tombol uang cepat di layar bayar, dihitung dari total belanja.
+ *
+ * Isinya Uang Pas, lalu semua jumlah yang wajar diserahkan pembeli:
+ * - tumpukan uang kertas yang tidak berlebihan, yaitu bila satu lembar mana
+ *   pun diambil, uangnya sudah kurang (sama dengan: hanya memakai lembaran
+ *   yang nilainya lebih besar dari kelebihan S - total);
+ * - paling banyak 4 lembar di bawah Rp100.000.
+ *
+ * Contoh total Rp37.500: 40.000, 50.000, 100.000 (dan 39.000 = 20+10+5+2+2 tidak,
+ * karena 5 lembar). Total Rp63.000: 64.000, 65.000, 70.000, 80.000, 100.000.
+ */
+export function quickCashOptions(total: Rupiah, limit = 8): Rupiah[] {
+  if (!Number.isSafeInteger(total) || total <= 0) return [];
+  const options: Rupiah[] = [total];
+  const first = Math.floor(total / UNIT) * UNIT + UNIT;
+
+  for (let amount = first; amount < total + LARGEST && options.length < limit; amount += UNIT) {
+    const excess = amount - total;
+    const notes = CASH_NOTES.filter((note) => note > excess);
+    if (smallNotesNeeded(amount, notes) <= MAX_SMALL_NOTES) options.push(amount);
+  }
+  return options;
 }
