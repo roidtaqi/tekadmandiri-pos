@@ -53,6 +53,12 @@ describe('alur masuk, jualan, dan tutup shift', () => {
     await user.keyboard('{F10}');
     await user.type(await screen.findByLabelText('Jumlah Rp100.000'), '1');
     await user.type(screen.getByLabelText('Jumlah Rp50.000'), '1{Enter}');
+    // Belum cocok: diminta hitung ulang dulu, tanpa melihat selisihnya.
+    expect(await screen.findByTestId('recount')).toHaveTextContent('Hitung ulang');
+    expect(screen.queryByTestId('difference')).not.toBeInTheDocument();
+    expect(screen.getByTestId('counted')).toHaveTextContent('Rp0');
+    await user.type(screen.getByLabelText('Jumlah Rp100.000'), '1');
+    await user.type(screen.getByLabelText('Jumlah Rp50.000'), '1{Enter}');
     const diff = await screen.findByTestId('difference');
     expect(diff).toHaveTextContent('Uang kurang');
     expect(diff).toHaveTextContent('Rp43.500');
