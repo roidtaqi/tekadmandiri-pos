@@ -4,6 +4,7 @@ import { api, SessionExpired } from '../api';
 import { formatRupiah } from '../format';
 import { downloadProducts, readSheet } from '../importFile';
 import { useData } from '../useData';
+import { ProductForm } from './ProductForm';
 
 interface ProductRow {
   id: string;
@@ -16,10 +17,13 @@ interface ProductRow {
   stock: number;
 }
 
+type Filter = 'semua' | 'tanpa-harga' | 'disembunyikan';
+
 interface ProductList {
   products: ProductRow[];
   total: number;
   noPrice: number;
+  hidden: number;
   pageSize: number;
 }
 
@@ -45,7 +49,9 @@ const COLUMN_LABEL: Record<string, string> = {
 export function ProductsPage({ onExpired }: { onExpired: () => void }) {
   const [typed, setTyped] = useState('');
   const [query, setQuery] = useState('');
-  const [onlyNoPrice, setOnlyNoPrice] = useState(false);
+  const [filter, setFilter] = useState<Filter>('semua');
+  // null = tertutup, 'baru' = tambah barang, selain itu id barang yang diubah.
+  const [form, setForm] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [importing, setImporting] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
@@ -59,12 +65,12 @@ export function ProductsPage({ onExpired }: { onExpired: () => void }) {
     }, 300);
     return () => window.clearTimeout(timer);
   }, [typed]);
-  const key = `${query}|${onlyNoPrice}|${page}`;
+  const key = `${query}|${filter}|${page}`;
   const list = useData(
     key,
     () =>
       api<ProductList>(
-        `barang?q=${encodeURIComponent(query.trim())}&tanpaHarga=${onlyNoPrice ? 1 : 0}&page=${page}`,
+        `barang?q=${encodeURIComponent(query.trim())}&saring=${filter}&page=${page}`,
       ),
     onExpired,
   );
@@ -88,6 +94,20 @@ export function ProductsPage({ onExpired }: { onExpired: () => void }) {
     }
   };
 
+  if (form) {
+    return (
+      <ProductForm
+        id={form === 'baru' ? null : form}
+        onExpired={onExpired}
+        onClose={(changed) => {
+          setForm(null);
+          setEditing(null);
+          if (changed) list.reload();
+        }}
+      />
+    );
+  }
+
   if (importing) {
     return (
       <ImportPanel
@@ -106,9 +126,14 @@ export function ProductsPage({ onExpired }: { onExpired: () => void }) {
       <header className="page-head sticky">
         <div className="head-row">
           <h1>Barang</h1>
-          <button type="button" className="btn btn-green btn-small" onClick={() => setImporting(true)}>
-            Impor dari Excel
-          </button>
+          <div className="head-actions">
+            <button type="button" className="btn btn-grey btn-small" onClick={() => setImporting(true)}>
+              Impor Excel
+            </button>
+            <button type="button" className="btn btn-green btn-small" onClick={() => setForm('baru')}>
+              + Tambah
+            </button>
+          </div>
         </div>
         <input
           className="search"
@@ -119,12 +144,25 @@ export function ProductsPage({ onExpired }: { onExpired: () => void }) {
           onChange={(event) => setTyped(event.target.value)}
         />
         <div className="segmented" role="group" aria-label="Saring">
-          <button type="button" className={onlyNoPrice ? '' : 'on'} onClick={() => (setOnlyNoPrice(false), setPage(1))}>
-            Semua
-          </button>
-          <button type="button" className={onlyNoPrice ? 'on' : ''} onClick={() => (setOnlyNoPrice(true), setPage(1))}>
-            Belum ada harga{noPriceCount !== null ? ` (${noPriceCount.toLocaleString('id-ID')})` : ''}
-          </button>
+          {(
+            [
+              ['semua', 'Semua'],
+              ['tanpa-harga', `Belum ada harga${noPriceCount !== null ? ` (${noPriceCount.toLocaleString('id-ID')})` : ''}`],
+              ['disembunyikan', `Disembunyikan${data?.hidden ? ` (${data.hidden.toLocaleString('id-ID')})` : ''}`],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              className={filter === value ? 'on' : ''}
+              onClick={() => {
+                setFilter(value);
+                setPage(1);
+              }}
+            >
+              {label}
+            </button>
+          ))}
         </div>
       </header>
 
@@ -142,13 +180,13 @@ export function ProductsPage({ onExpired }: { onExpired: () => void }) {
         </div>
         {data && data.total > 0 && (
           <p className="small muted hint">
-            Ketuk barang untuk mengisi harga. Untuk banyak barang sekaligus: unduh Excel, isi kolom Harga Jual dan Harga
+            Ketuk barang untuk mengisi harga cepat atau mengubahnya. Untuk banyak barang sekaligus: unduh Excel, isi kolom Harga Jual dan Harga
             Beli, lalu impor lagi.
           </p>
         )}
         {data && data.total === 0 && (
           <p className="muted">
-            {query || onlyNoPrice ? 'Tidak ada yang cocok.' : 'Belum ada barang. Ketuk "Impor dari Excel" untuk memasukkan daftar barang.'}
+            {query || filter !== 'semua' ? 'Tidak ada yang cocok.' : 'Belum ada barang. Ketuk "Impor Excel" untuk memasukkan daftar barang.'}
           </p>
         )}
         {rows.map((p, index) =>
@@ -158,6 +196,7 @@ export function ProductsPage({ onExpired }: { onExpired: () => void }) {
               product={p}
               onExpired={onExpired}
               onCancel={() => setEditing(null)}
+              onFullEdit={() => setForm(p.id)}
               onSaved={(updated) => {
                 setSaved((all) => ({ ...all, [updated.id]: updated }));
                 // Lanjut ke barang berikutnya supaya mengisi banyak harga cepat.
@@ -165,7 +204,12 @@ export function ProductsPage({ onExpired }: { onExpired: () => void }) {
               }}
             />
           ) : (
-            <button key={p.id} type="button" className="row row-button product-row" onClick={() => setEditing(p.id)}>
+            <button
+              key={p.id}
+              type="button"
+              className="row row-button product-row"
+              onClick={() => (filter === 'disembunyikan' ? setForm(p.id) : setEditing(p.id))}
+            >
               <div className="product-main">
                 <strong>{p.name}</strong>
                 <span className="small muted">
@@ -381,11 +425,13 @@ function PriceEditor({
   product,
   onSaved,
   onCancel,
+  onFullEdit,
   onExpired,
 }: {
   product: ProductRow;
   onSaved: (product: ProductRow) => void;
   onCancel: () => void;
+  onFullEdit: () => void;
   onExpired: () => void;
 }) {
   const [price, setPrice] = useState(product.price ? String(product.price) : '');
@@ -461,6 +507,9 @@ function PriceEditor({
           {error}
         </p>
       )}
+      <button type="button" className="link-button left" onClick={onFullEdit}>
+        Ubah lengkap: nama, kategori, satuan, harga grosir ›
+      </button>
       <div className="price-actions">
         <button type="button" className="btn btn-grey" onClick={onCancel}>
           Batal

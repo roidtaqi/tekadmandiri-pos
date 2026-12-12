@@ -2,13 +2,19 @@ import { timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import fastifyStatic from '@fastify/static';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { LoginGuard, login, logout, sessionUser, type WebUser } from './auth';
 import { loadCatalog } from './catalog';
 import type { Db } from './db';
 import { kasirSyncBody, receiveFromKasir } from './kasirSync';
-import { exportProducts, importBody, importProducts, listProducts, listQuery, priceBody, setPrice } from './products';
+import {
+  draftSchema,
+  getProduct,
+  listCategories,
+  ProductError,
+  saveProduct,
+  exportProducts, importBody, importProducts, listProducts, listQuery, priceBody, setPrice } from './products';
 import { salesOfDay, summary, type Period } from './reports';
 import { recordSale, saleSchema } from './sales';
 
@@ -47,7 +53,7 @@ export function buildApp(db: Db, options: AppOptions = {}): FastifyInstance {
   app.addHook('onRequest', async (request, reply) => {
     reply.header('Access-Control-Allow-Origin', '*');
     reply.header('Access-Control-Allow-Headers', 'Authorization, Content-Type');
-    reply.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    reply.header('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
     if (request.method === 'OPTIONS') return reply.code(204).send();
     if (request.url.startsWith('/web-api/') && !request.url.startsWith('/web-api/masuk')) {
       const token = (request.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
@@ -143,6 +149,34 @@ export function buildApp(db: Db, options: AppOptions = {}): FastifyInstance {
       return reply.code(400).send({ error: `Data barang tidak valid${row}.` });
     }
     return importProducts(db, body.data, request.webUser!.id);
+  });
+
+  app.get('/web-api/kategori', async () => ({ categories: await listCategories(db) }));
+
+  app.get('/web-api/barang/:id', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const product = z.uuid().safeParse(id).success ? await getProduct(db, id) : null;
+    if (!product) return reply.code(404).send({ error: 'Barang tidak ditemukan.' });
+    return product;
+  });
+
+  const saveFromWeb = async (request: FastifyRequest, reply: FastifyReply, id?: string) => {
+    const body = draftSchema.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'Isian barang tidak valid.' });
+    try {
+      return await saveProduct(db, body.data, request.webUser!.id, id);
+    } catch (error) {
+      if (error instanceof ProductError) return reply.code(error.status).send({ error: error.message });
+      throw error;
+    }
+  };
+
+  app.post('/web-api/barang', (request, reply) => saveFromWeb(request, reply));
+
+  app.put('/web-api/barang/:id', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!z.uuid().safeParse(id).success) return reply.code(404).send({ error: 'Barang tidak ditemukan.' });
+    return saveFromWeb(request, reply, id);
   });
 
   app.post('/web-api/barang/:id/harga', async (request, reply) => {

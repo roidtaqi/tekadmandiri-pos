@@ -8,3 +8,4 @@ export * from './search';
 export * from './pricing';
 export * from './shift';
 export * from './productImport';
+export * from './productEdit';
