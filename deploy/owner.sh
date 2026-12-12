@@ -7,4 +7,5 @@ set -a
 . /etc/tekadmandiri-pos.env
 set +a
 cd "$APP_DIR/apps/server"
-exec sudo -E -u tmpos "$APP_DIR/node_modules/.bin/tsx" src/owner.ts
+# Ubuntu baru (sudo-rs) tidak mendukung "sudo -E", jadi alamat database dikirim lewat env.
+exec sudo -u tmpos env "DATABASE_URL=$DATABASE_URL" "$APP_DIR/node_modules/.bin/tsx" src/owner.ts
