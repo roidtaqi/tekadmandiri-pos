@@ -64,3 +64,17 @@ Tanda di kanan atas layar jualan:
 - Perbarui server ke versi terbaru: masuk ke VPS lalu ketik `tmpos-update`.
 - Lihat catatan server: `journalctl -u tekadmandiri-pos -n 100`.
 - Lihat kunci perangkat lagi: `grep KASIR_DEVICE_KEY /etc/tekadmandiri-pos.env`.
+
+## Web pemilik (HP)
+
+Web pemilik dibuka di alamat server yang sama, misalnya `https://202-155-14-129.sslip.io`.
+
+1. Buat akun pemilik sekali di VPS: ketik `tmpos-pemilik`, lalu isi nama, email, dan password
+   (minimal 8 huruf). Perintah yang sama dipakai untuk mengganti password.
+2. Buka alamat server di HP, masuk dengan email dan password tadi.
+3. Supaya seperti aplikasi: iPhone (Safari) ketuk Bagikan lalu **Tambahkan ke Layar Utama**;
+   Android (Chrome) ketuk menu titik tiga lalu **Tambahkan ke layar utama**.
+
+Isi web: Ringkasan (penjualan hari ini, 7 hari, bulan ini, cara bayar, kasir, barang terlaris,
+kas keluar), Penjualan (daftar transaksi per hari), Shift & Kas (selisih laci dan alasannya).
+Data diperbarui otomatis tiap menit.

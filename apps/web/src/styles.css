@@ -1,0 +1,538 @@
+/* Panduan desain: docs/desain.md. HP dulu (390px), melebar di laptop. */
+:root {
+  --ground: #f5f6f8;
+  --card: #ffffff;
+  --line: #e6e8ec;
+  --line-soft: #eef0f3;
+  --ink: #0f172a;
+  --muted: #5b6472;
+  --green: #15803d;
+  --green-dark: #166534;
+  --green-soft: #dcfce7;
+  --red: #b91c1c;
+  --amber-soft: #fef3c7;
+  --amber-ink: #92400e;
+  --grey: #eef0f3;
+  font-family: 'Inter Variable', Inter, 'Segoe UI', system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  background: var(--ground);
+  -webkit-text-size-adjust: 100%;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+h1,
+h2 {
+  margin: 0;
+}
+
+h1 {
+  font-size: 20px;
+  font-weight: 800;
+}
+
+h2 {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.small {
+  font-size: 13px;
+}
+
+.good {
+  color: var(--green-dark);
+  font-weight: 600;
+}
+
+.bad {
+  color: var(--red);
+  font-weight: 600;
+}
+
+.strike {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+.error {
+  background: #fee2e2;
+  color: var(--red);
+  border-radius: 12px;
+  padding: 12px 16px;
+  margin: 0;
+}
+
+.splash {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+
+/* Tombol: paling kecil 48px di HP. */
+.btn {
+  min-height: 48px;
+  border: 0;
+  border-radius: 12px;
+  padding: 0 20px;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.btn-green {
+  background: var(--green);
+  color: white;
+}
+
+.btn-grey {
+  background: var(--grey);
+}
+
+:focus-visible {
+  outline: 3px solid #2563eb;
+  outline-offset: 2px;
+}
+
+/* Masuk */
+.login {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+
+.login-card {
+  width: 100%;
+  max-width: 400px;
+  gap: 16px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.field input {
+  min-height: 48px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0 14px;
+  font: inherit;
+  font-size: 16px;
+}
+
+/* Kerangka: menu bawah di HP */
+.shell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.content {
+  flex: 1;
+  padding-bottom: 88px;
+}
+
+.tabs {
+  position: fixed;
+  inset: auto 0 0 0;
+  display: flex;
+  background: var(--card);
+  border-top: 1px solid var(--line);
+  padding: 6px 4px calc(10px + env(safe-area-inset-bottom));
+  z-index: 10;
+}
+
+.tabs-brand {
+  display: none;
+}
+
+.tab {
+  flex: 1;
+  min-height: 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.tab.active {
+  color: var(--green);
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 16px 16px;
+}
+
+.page-head {
+  margin: 0 -16px;
+  padding: 20px 16px 12px;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.page-head.sticky {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+}
+
+.head-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.pill {
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pill-green {
+  background: var(--green-soft);
+  color: var(--green-dark);
+}
+
+.pill-grey {
+  background: var(--grey);
+  color: var(--muted);
+}
+
+.pill-amber {
+  background: var(--amber-soft);
+  color: var(--amber-ink);
+}
+
+.segmented {
+  display: flex;
+  gap: 4px;
+  background: var(--grey);
+  border-radius: 10px;
+  padding: 4px;
+}
+
+.segmented button {
+  flex: 1;
+  min-height: 40px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 14px;
+  color: #3b4452;
+  cursor: pointer;
+}
+
+.segmented button.on {
+  background: white;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.grid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  transition: opacity 0.2s;
+}
+
+.grid.refreshing {
+  opacity: 0.7;
+}
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.card p {
+  margin: 0;
+}
+
+.k {
+  font-size: 14px;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.hero {
+  background: var(--ink);
+  color: white;
+  border-radius: 16px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hero-label,
+.hero-note {
+  font-size: 14px;
+  color: #cbd5e1;
+}
+
+.hero-note {
+  font-size: 13px;
+}
+
+.hero-value {
+  font-size: 38px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.tile {
+  gap: 4px;
+}
+
+.tile-value {
+  font-size: 22px;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+
+.list {
+  gap: 0;
+}
+
+.list h2 {
+  padding-bottom: 8px;
+}
+
+.row-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding-bottom: 8px;
+}
+
+.row-head h2 {
+  padding: 0;
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: 15px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line-soft);
+  min-height: 48px;
+}
+
+.row > b {
+  white-space: nowrap;
+}
+
+.row-button {
+  width: 100%;
+  background: none;
+  border-left: 0;
+  border-right: 0;
+  border-bottom: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sale-items {
+  background: var(--ground);
+  border-radius: 12px;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+}
+
+.sale-items .row {
+  min-height: 0;
+  padding: 6px 0;
+}
+
+.day-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.day-nav .btn {
+  min-width: 48px;
+  padding: 0;
+  font-size: 22px;
+}
+
+.day-label {
+  flex: 1;
+  text-align: center;
+  font-weight: 700;
+}
+
+/* Grafik 7 hari: satu seri, batang tipis, ujung atas membulat 4px. */
+.bars-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bars-readout {
+  min-height: 22px;
+}
+
+.bars {
+  height: 140px;
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.bar-hit {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  position: relative;
+}
+
+.bar {
+  width: 22px;
+  max-height: calc(100% - 20px);
+  background: #64748b;
+  border-radius: 4px 4px 0 0;
+}
+
+.bar.today {
+  background: var(--green);
+}
+
+.bar-hit.on .bar {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.bar-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Laptop: menu di samping, isi dua kolom. */
+@media (min-width: 900px) {
+  .shell {
+    flex-direction: row;
+  }
+
+  .tabs {
+    position: sticky;
+    top: 0;
+    inset: auto;
+    height: 100dvh;
+    width: 220px;
+    flex-direction: column;
+    border-top: 0;
+    border-right: 1px solid var(--line);
+    padding: 20px 12px;
+    gap: 4px;
+  }
+
+  .tabs-brand {
+    display: block;
+    font-size: 18px;
+    font-weight: 800;
+    padding: 0 12px 16px;
+  }
+
+  .tab {
+    flex: none;
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 12px;
+    padding: 0 12px;
+    border-radius: 10px;
+    font-size: 15px;
+    min-height: 44px;
+  }
+
+  .tab.active {
+    background: #f0fdf4;
+  }
+
+  .content {
+    padding-bottom: 0;
+  }
+
+  .page {
+    max-width: 1040px;
+    padding: 0 24px 24px;
+  }
+
+  .page-head {
+    margin: 0 -24px;
+    padding: 20px 24px 12px;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+
+  .span-2 {
+    grid-column: span 2;
+  }
+}
