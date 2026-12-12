@@ -17,6 +17,7 @@ import {
 } from '@tm/core';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { Cashier, KasirBackend, SaleRecord } from '../backend';
+import { CashOutDialog } from '../staff/CashOutDialog';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { playError, playOk } from '../ui/sound';
 import { HeldDialog, type HeldCart } from './HeldDialog';
@@ -33,7 +34,8 @@ type Dialog =
   | { kind: 'qty'; key: string }
   | { kind: 'pay' }
   | { kind: 'held' }
-  | { kind: 'confirmClear' };
+  | { kind: 'confirmClear' }
+  | { kind: 'cashOut' };
 
 interface Notice {
   tone: 'error' | 'info';
@@ -54,12 +56,24 @@ interface SalesScreenProps {
   catalog: Product[];
   store: ReceiptStore;
   cashier: Cashier;
+  /** Shift yang sedang terbuka; setiap transaksi dicatat ke shift ini. */
+  shiftId?: string;
+  /** Dipanggil saat kasir menekan Tutup Shift (F10) dan keranjang sudah kosong. */
+  onCloseShift?: () => void;
   now?: () => Date;
 }
 
 const MAX_HELD = 5;
 
-export function SalesScreen({ backend, catalog, store, cashier, now = () => new Date() }: SalesScreenProps) {
+export function SalesScreen({
+  backend,
+  catalog,
+  store,
+  cashier,
+  shiftId,
+  onCloseShift,
+  now = () => new Date(),
+}: SalesScreenProps) {
   const [cart, setCart] = useState<Cart>(emptyCart);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog>({ kind: 'none' });
@@ -192,6 +206,19 @@ export function SalesScreen({ backend, catalog, store, cashier, now = () => new 
     }
   };
 
+  const requestCloseShift = () => {
+    if (!onCloseShift) return;
+    if (cart.lines.length > 0 || held.length > 0) {
+      playError();
+      setNotice({
+        tone: 'error',
+        text: 'Masih ada belanjaan di keranjang atau transaksi ditahan. Selesaikan atau hapus dulu sebelum tutup shift.',
+      });
+      return;
+    }
+    onCloseShift();
+  };
+
   const openPayment = () => {
     if (summary.lines.length === 0) {
       playError();
@@ -216,6 +243,7 @@ export function SalesScreen({ backend, catalog, store, cashier, now = () => new 
     const createdAt = now();
     const sale: SaleRecord = {
       id: crypto.randomUUID(),
+      ...(shiftId ? { shiftId } : {}),
       createdAt: createdAt.toISOString(),
       cashierId: cashier.id,
       cashierName: cashier.name,
@@ -297,6 +325,7 @@ export function SalesScreen({ backend, catalog, store, cashier, now = () => new 
         F6: holdCart,
         F8: openPayment,
         F9: () => setDialog({ kind: 'priceSearch', query: '' }),
+        F10: requestCloseShift,
       };
       const scanEmpty = (scanRef.current?.value ?? '') === '';
       // Delete, + dan - hanya untuk barang terpilih bila kasir tidak sedang mengetik di kolom scan.
@@ -354,7 +383,12 @@ export function SalesScreen({ backend, catalog, store, cashier, now = () => new 
           <span className={`status ${online ? 'online' : 'offline'}`}>
             {online ? '● Online' : `● Offline${pending > 0 ? `, ${pending} transaksi menunggu dikirim` : ''}`}
           </span>
-          <button type="button" className="btn btn-topbar" disabled title="Segera: tutup shift">
+          {shiftId && (
+            <button type="button" className="btn btn-topbar" onClick={() => setDialog({ kind: 'cashOut' })}>
+              Kas Keluar
+            </button>
+          )}
+          <button type="button" className="btn btn-topbar" disabled={!onCloseShift} onClick={requestCloseShift}>
             <kbd>F10</kbd> Tutup Shift
           </button>
         </div>
@@ -558,6 +592,17 @@ export function SalesScreen({ backend, catalog, store, cashier, now = () => new 
           onClose={closeDialog}
           onAdd={(unitIndex) => {
             addToCart(dialog.product, unitIndex);
+            closeDialog();
+          }}
+        />
+      )}
+      {dialog.kind === 'cashOut' && shiftId && (
+        <CashOutDialog
+          backend={backend}
+          shiftId={shiftId}
+          onClose={closeDialog}
+          onDone={(amount, reason) => {
+            setNotice({ tone: 'info', text: `Kas keluar ${formatRupiah(amount)} untuk "${reason}" sudah dicatat.` });
             closeDialog();
           }}
         />

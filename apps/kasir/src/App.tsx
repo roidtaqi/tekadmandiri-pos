@@ -1,44 +1,110 @@
 import type { Product, ReceiptStore } from '@tm/core';
-import { useEffect, useMemo, useState } from 'react';
-import { createBackend, type Cashier, type KasirBackend } from './backend';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createBackend, type KasirBackend, type Shift, type StaffStatus } from './backend';
 import { SalesScreen } from './sales/SalesScreen';
+import { CloseShiftScreen } from './staff/CloseShiftScreen';
+import { LoginScreen } from './staff/LoginScreen';
+import { SetupAdminScreen } from './staff/SetupAdminScreen';
 
 interface Loaded {
   catalog: Product[];
   store: ReceiptStore;
 }
 
-// Sementara: login kasir (pilih nama + PIN) dan buka shift menyusul di PR berikutnya.
-const DEMO_CASHIER: Cashier = { id: 'kasir-demo', name: 'Kasir Demo' };
-
+/**
+ * Alur aplikasi kasir: (pertama kali) buat admin -> masuk dan buka shift ->
+ * jualan -> tutup shift -> kembali ke layar masuk.
+ */
 export function App({ backend: injected }: { backend?: KasirBackend }) {
   const backend = useMemo(() => injected ?? createBackend(), [injected]);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [status, setStatus] = useState<StaffStatus | null>(null);
+  const [shift, setShift] = useState<Shift | null>(null);
+  const [closing, setClosing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const refreshStatus = useCallback(() => {
+    backend.staffStatus().then(setStatus, (err: unknown) => setError(String(err)));
+  }, [backend]);
+
   useEffect(() => {
-    Promise.all([backend.loadCatalog(), backend.getStore()])
-      .then(([catalog, store]) => setLoaded({ catalog, store }))
+    Promise.all([backend.loadCatalog(), backend.getStore(), backend.staffStatus()])
+      .then(([catalog, store, staff]) => {
+        setLoaded({ catalog, store });
+        setStatus(staff);
+      })
       .catch((err: unknown) => setError(String(err)));
   }, [backend]);
 
   if (error) {
     return (
       <div className="splash">
-        <p>Data barang gagal dibuka: {error}</p>
+        <p>Data kasir gagal dibuka: {error}</p>
         <p className="hint">Tutup aplikasi lalu buka lagi. Bila masih gagal, hubungi admin.</p>
       </div>
     );
   }
-  if (!loaded) return <div className="splash">Membuka data barang...</div>;
+  if (!loaded || !status) return <div className="splash">Membuka data barang...</div>;
+
+  const banner =
+    backend.kind === 'demo' ? (
+      <div className="demo-banner">Mode demo: data contoh, struk tidak dicetak</div>
+    ) : backend.usesSampleData() ? (
+      <div className="demo-banner">Mode coba: barang contoh. Data toko asli masuk setelah tersambung ke server.</div>
+    ) : null;
+
+  let screen;
+  if (!status.hasAdmin) {
+    screen = <SetupAdminScreen backend={backend} onDone={refreshStatus} />;
+  } else if (!shift) {
+    screen = (
+      <LoginScreen
+        key={status.currentShift?.id ?? 'baru'}
+        backend={backend}
+        status={status}
+        storeName={loaded.store.name}
+        demoHint={backend.kind === 'demo' ? 'Mode demo: PIN Admin 1234, PIN Siti 1111.' : undefined}
+        onReady={setShift}
+        onStatusChange={refreshStatus}
+      />
+    );
+  } else {
+    screen = (
+      <>
+        {/* Saat tutup shift keranjang sudah pasti kosong, jadi layar jualan dilepas
+            agar tidak merebut fokus dari kolom hitung uang. */}
+        {!closing && (
+          <SalesScreen
+            key={shift.id}
+            backend={backend}
+            catalog={loaded.catalog}
+            store={loaded.store}
+            cashier={{ id: shift.cashierId, name: shift.cashierName }}
+            shiftId={shift.id}
+            onCloseShift={() => setClosing(true)}
+          />
+        )}
+        {closing && (
+          <CloseShiftScreen
+            backend={backend}
+            shift={shift}
+            admins={status.users.filter((u) => u.role === 'ADMIN')}
+            onCancel={() => setClosing(false)}
+            onClosed={() => {
+              setClosing(false);
+              setShift(null);
+              refreshStatus();
+            }}
+          />
+        )}
+      </>
+    );
+  }
 
   return (
     <div className="app-shell">
-      {backend.kind === 'demo' && <div className="demo-banner">Mode demo: data contoh, struk tidak dicetak</div>}
-      {backend.kind === 'tauri' && backend.usesSampleData() && (
-        <div className="demo-banner">Mode coba: barang contoh. Data toko asli masuk setelah tersambung ke server.</div>
-      )}
-      <SalesScreen backend={backend} catalog={loaded.catalog} store={loaded.store} cashier={DEMO_CASHIER} />
+      {banner}
+      {screen}
     </div>
   );
 }
