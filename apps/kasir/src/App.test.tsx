@@ -1,0 +1,104 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import { App } from './App';
+import { createDemoBackend, demoProducts } from './backend/demo';
+
+const INDOMIE = '089686010947';
+
+describe('alur masuk, jualan, dan tutup shift', () => {
+  it('first run: create admin, add cashier, open shift, sell, cash out, close shift', async () => {
+    const backend = createDemoBackend(demoProducts, { seedUsers: false });
+    const user = userEvent.setup();
+    render(<App backend={backend} />);
+
+    // 1. Buat admin pertama.
+    await screen.findByText('Selamat datang');
+    await user.type(screen.getByLabelText('Nama admin'), 'Bu Rina');
+    await user.type(screen.getByLabelText('PIN admin'), '9876');
+    await user.type(screen.getByLabelText('Ulangi PIN'), '9876{Enter}');
+
+    // 2. Admin menambah kasir.
+    await user.click(await screen.findByRole('button', { name: 'Tambah Kasir' }));
+    const add = screen.getByRole('dialog');
+    await user.type(within(add).getByLabelText(/Nama/), 'Siti');
+    await user.type(within(add).getByLabelText('PIN kasir baru'), '1111');
+    await user.type(within(add).getByLabelText('Ulangi PIN kasir baru'), '1111');
+    await user.type(within(add).getByLabelText('PIN admin'), '9876{Enter}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    // 3. Siti buka shift dengan modal Rp200.000 (shift pertama, tanpa pembanding).
+    await user.click(screen.getByRole('button', { name: /Siti/ }));
+    await user.type(screen.getByLabelText('PIN'), '1111');
+    await user.type(screen.getByLabelText('Uang di laci'), '200000{Enter}');
+
+    // 4. Jual 1 Indomie tunai uang pas.
+    const scan = await screen.findByLabelText('Scan barcode');
+    await user.type(scan, `${INDOMIE}{Enter}`);
+    await user.keyboard('{F8}');
+    const pay = await screen.findByRole('dialog', { name: 'Bayar' });
+    await user.type(within(pay).getByRole('textbox'), '3500{Enter}');
+    await screen.findByTestId('finished');
+    expect(backend.sales[0]?.shiftId).toBeTruthy();
+
+    // 5. Kas keluar Rp10.000 beli galon.
+    await user.click(screen.getByRole('button', { name: 'Kas Keluar' }));
+    const out = screen.getByRole('dialog');
+    await user.type(within(out).getByLabelText('Jumlah uang keluar'), '10000');
+    await user.click(within(out).getByRole('button', { name: 'Beli galon' }));
+    await user.keyboard('{Enter}');
+    await screen.findByText(/Kas keluar Rp10.000/);
+
+    // 6. Tutup shift: hitung buta Rp150.000, seharusnya Rp193.500 -> kurang > Rp20.000.
+    await user.keyboard('{F10}');
+    await user.type(await screen.findByLabelText('Jumlah Rp100.000'), '1');
+    await user.type(screen.getByLabelText('Jumlah Rp50.000'), '1{Enter}');
+    const diff = await screen.findByTestId('difference');
+    expect(diff).toHaveTextContent('Uang kurang');
+    expect(diff).toHaveTextContent('Rp43.500');
+    await user.type(screen.getByLabelText(/Alasan selisih/), 'salah kembalian');
+    await user.type(screen.getByLabelText('PIN admin'), '9876');
+    await user.type(screen.getByLabelText('Uang ditinggal di laci'), '100000{Enter}');
+    expect(await screen.findByText('Disetor ke pemilik')).toBeInTheDocument();
+    await user.keyboard('{Enter}');
+
+    // 7. Kembali ke layar masuk; shift berikutnya dibandingkan dengan Rp100.000.
+    await user.click(await screen.findByRole('button', { name: /Siti/ }));
+    await user.type(screen.getByLabelText('PIN'), '1111');
+    await user.type(screen.getByLabelText('Uang di laci'), '90000{Enter}');
+    expect(await screen.findByLabelText('Alasan selisih')).toBeInTheDocument();
+    expect(screen.getByText(/kurang/)).toHaveTextContent('Rp10.000');
+  });
+
+  it('refuses to close the shift while the cart has items', async () => {
+    const backend = createDemoBackend();
+    const user = userEvent.setup();
+    render(<App backend={backend} />);
+    await user.click(await screen.findByRole('button', { name: /Siti/ }));
+    await user.type(screen.getByLabelText('PIN'), '1111');
+    await user.type(screen.getByLabelText('Uang di laci'), '100000{Enter}');
+    const scan = await screen.findByLabelText('Scan barcode');
+    await user.type(scan, `${INDOMIE}{Enter}`);
+    await user.keyboard('{F10}');
+    expect(await screen.findByText(/Selesaikan atau hapus dulu sebelum tutup shift/)).toBeInTheDocument();
+    expect(screen.queryByText(/Tutup Shift Siti/)).not.toBeInTheDocument();
+  });
+
+  it('resumes an open shift with only that cashier PIN', async () => {
+    const backend = createDemoBackend();
+    await backend.openShift({
+      cashierId: 'demo-siti',
+      pin: '1111',
+      counted: 50000,
+    });
+    const user = userEvent.setup();
+    render(<App backend={backend} />);
+    expect(await screen.findByText('Lanjutkan shift Siti')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Admin/ })).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText('PIN'), '0000{Enter}');
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    await user.clear(screen.getByLabelText('PIN'));
+    await user.type(screen.getByLabelText('PIN'), '1111{Enter}');
+    expect(await screen.findByLabelText('Scan barcode')).toBeInTheDocument();
+  });
+});
