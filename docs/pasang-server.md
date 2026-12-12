@@ -7,7 +7,7 @@ data menunggu di PC kasir dan terkirim otomatis saat tersambung lagi.
 ## 1. Beli VPS
 
 - DomaiNesia **Cloud VPS Lite 1GB** (bisa naik ke 2GB kapan saja dari member area).
-- Sistem operasi: **Ubuntu 24.04**.
+- Sistem operasi: **Ubuntu 26.04 LTS** (terbaru). Ubuntu 24.04 juga bisa.
 - Catat **alamat IP** dan **password root** yang dikirim DomaiNesia.
 
 ## 2. Masuk ke VPS

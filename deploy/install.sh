@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pasang server POS Tekad Mandiri di VPS Ubuntu 22.04/24.04 yang masih baru.
+# Pasang server POS Tekad Mandiri di VPS Ubuntu 24.04/26.04 yang masih baru.
 # Jalankan sebagai root:  bash install.sh
 # Aman dijalankan ulang: langkah yang sudah selesai dilewati.
 set -euo pipefail
@@ -16,7 +16,7 @@ die() { printf '\n\033[1;31mGAGAL: %s\033[0m\n' "$*" >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "Jalankan sebagai root (atau pakai sudo)."
 . /etc/os-release
-[ "${ID:-}" = ubuntu ] || die "Skrip ini untuk Ubuntu. Pilih Ubuntu 24.04 saat membuat VPS."
+[ "${ID:-}" = ubuntu ] || die "Skrip ini untuk Ubuntu. Pilih Ubuntu 26.04 atau 24.04 saat membuat VPS."
 
 # 1. Memori cadangan (swap) untuk VPS kecil 1 GB.
 if [ "$(swapon --show --noheadings | wc -l)" -eq 0 ]; then
