@@ -2,21 +2,31 @@
  * Layar kasir untuk pengguna awam (PRD: Prinsip UX).
  * Tombol min. 48px, huruf min. 18px, total min. 48px.
  * Hijau = Bayar/Selesai, merah = Hapus/Batal, abu-abu = lainnya.
+ * Gaya: bersih dan lega (docs/desain.md). Jarak kelipatan 8px.
  */
 :root {
+  /* Warna tetap, lihat docs/desain.md */
   --green: #15803d;
   --green-dark: #166534;
+  --green-darker: #14532d;
+  --green-soft: #dcfce7;
   --red: #b91c1c;
-  --grey: #e5e7eb;
+  --red-line: #fca5a5;
+  --red-soft: #fee2e2;
+  --grey: #eef0f3;
+  --grey-hover: #e2e5ea;
   --grey-dark: #9ca3af;
-  --text: #111827;
-  --muted: #4b5563;
-  --bg: #f3f4f6;
+  --line: #e6e8ec;
+  --text: #0f172a;
+  --muted: #5b6472;
+  --bg: #f5f6f8;
   --panel: #ffffff;
-  --select: #dbeafe;
+  --select: #eff6ff;
   --warn: #fef3c7;
-  font-family: system-ui, 'Segoe UI', Roboto, sans-serif;
+  --focus: #2563eb;
+  font-family: 'Inter Variable', 'Segoe UI', system-ui, sans-serif;
   font-size: 18px;
+  font-variant-numeric: tabular-nums;
   color: var(--text);
   background: var(--bg);
 }
@@ -66,24 +76,25 @@ input {
 /* Atas: kolom scan besar, kasir, jam, online/offline */
 .topbar {
   display: flex;
-  gap: 16px;
+  gap: 20px;
   align-items: center;
-  padding: 12px 16px;
+  padding: 16px 24px;
   background: var(--panel);
-  border-bottom: 2px solid var(--grey);
+  border-bottom: 1px solid var(--line);
 }
 
 .scan-input {
   flex: 1;
-  font-size: 26px;
-  padding: 12px 16px;
+  font-size: 24px;
+  padding: 12px 18px;
   border: 3px solid var(--green);
-  border-radius: 10px;
-  min-height: 60px;
+  border-radius: 12px;
+  min-height: 64px;
 }
 
 .scan-input:focus {
-  outline: 4px solid #86efac;
+  outline: none;
+  box-shadow: 0 0 0 4px var(--green-soft);
 }
 
 .topbar-info {
@@ -93,19 +104,23 @@ input {
   white-space: nowrap;
 }
 
+.cashier {
+  font-weight: 600;
+}
+
 .clock {
-  font-weight: 700;
-  font-size: 22px;
+  color: var(--muted);
 }
 
 .status {
-  padding: 4px 10px;
+  padding: 6px 14px;
   border-radius: 999px;
-  font-size: 16px;
+  font-size: 18px;
+  font-weight: 600;
 }
 
 .status.online {
-  background: #dcfce7;
+  background: var(--green-soft);
   color: var(--green-dark);
 }
 
@@ -115,14 +130,16 @@ input {
 }
 
 .notice {
-  padding: 12px 16px;
+  margin: 16px 24px 0;
+  border-radius: 12px;
+  padding: 12px 18px;
   font-size: 20px;
   font-weight: 600;
 }
 
 .notice-error {
-  background: #fee2e2;
-  color: var(--red);
+  background: var(--red-soft);
+  color: #991b1b;
 }
 
 .notice-info {
@@ -133,16 +150,17 @@ input {
 .body {
   flex: 1;
   display: grid;
-  grid-template-columns: 1fr 360px;
+  grid-template-columns: 1fr 380px;
   gap: 16px;
-  padding: 16px;
+  padding: 24px;
   min-height: 0;
 }
 
 /* Tengah: keranjang */
 .cart {
   background: var(--panel);
-  border-radius: 12px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
   overflow: auto;
 }
 
@@ -154,14 +172,17 @@ input {
 .cart-table th {
   position: sticky;
   top: 0;
-  background: var(--grey);
+  background: var(--panel);
   text-align: left;
-  padding: 10px 12px;
-  font-size: 18px;
+  padding: 14px 12px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
 }
 
 .cart-table td {
-  padding: 10px 12px;
+  padding: 12px;
   border-bottom: 1px solid var(--grey);
   vertical-align: middle;
 }
@@ -202,19 +223,19 @@ input {
 }
 
 .badge-grosir {
-  background: #dcfce7;
+  background: var(--green-soft);
   color: var(--green-dark);
-  padding: 1px 8px;
-  border-radius: 6px;
-  font-weight: 700;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-weight: 600;
 }
 
 .badge-error {
-  background: #fee2e2;
-  color: var(--red);
-  padding: 1px 8px;
-  border-radius: 6px;
-  font-weight: 700;
+  background: var(--red-soft);
+  color: #991b1b;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-weight: 600;
 }
 
 .tier-hint {
@@ -231,8 +252,8 @@ input {
   min-width: 130px;
   white-space: nowrap;
   min-height: 48px;
-  border: 2px solid var(--grey);
-  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
   background: white;
   font-weight: 700;
   font-size: 20px;
@@ -267,37 +288,55 @@ input {
 }
 
 .total-box {
-  background: #111827;
+  background: var(--text);
   color: white;
-  border-radius: 12px;
-  padding: 16px;
+  border-radius: 16px;
+  padding: 20px 24px;
   display: flex;
   flex-direction: column;
 }
 
 .total-box strong {
   font-size: 52px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
   line-height: 1.1;
   word-break: break-all;
 }
 
-.item-count {
-  color: #d1d5db;
+.total-box span {
+  color: #cbd5e1;
+}
+
+.side-spacer {
+  flex: 1;
 }
 
 /* Tombol */
 .btn {
-  min-height: 48px;
-  padding: 8px 16px;
+  min-height: 56px;
+  padding: 8px 20px;
   border: none;
-  border-radius: 10px;
-  font-size: 20px;
+  border-radius: 12px;
+  font-size: 22px;
   font-weight: 600;
   cursor: pointer;
 }
 
+.btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px white, 0 0 0 6px var(--focus);
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
 .btn:disabled {
-  opacity: 0.45;
+  background: var(--grey);
+  color: var(--muted);
+  border-color: transparent;
+  opacity: 0.6;
   cursor: not-allowed;
 }
 
@@ -310,9 +349,25 @@ input {
   background: var(--green-dark);
 }
 
+.btn-green:active:not(:disabled) {
+  background: var(--green-darker);
+}
+
+/* Merah penuh hanya di jendela "yakin?". */
 .btn-red {
   background: var(--red);
   color: white;
+}
+
+/* Merah garis: hapus di layar utama, supaya tidak ramai. */
+.btn-red-line {
+  background: white;
+  color: var(--red);
+  border: 2px solid var(--red-line);
+}
+
+.btn-red-line:hover:not(:disabled) {
+  background: var(--red-soft);
 }
 
 .btn-grey {
@@ -321,16 +376,26 @@ input {
 }
 
 .btn-grey:hover:not(:disabled) {
-  background: #d1d5db;
+  background: var(--grey-hover);
 }
 
 .btn-pay {
-  font-size: 32px;
+  font-size: 36px;
+  font-weight: 800;
   min-height: 96px;
+  border-radius: 16px;
+}
+
+.side .btn-grey {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 
 .btn-qty {
   width: 48px;
+  min-height: 48px;
+  border-radius: 10px;
   background: var(--grey);
   font-size: 26px;
   padding: 0;
@@ -338,6 +403,16 @@ input {
 
 .btn-small {
   font-size: 18px;
+  min-height: 48px;
+  padding: 4px 12px;
+}
+
+.btn-topbar {
+  font-size: 18px;
+  min-height: 48px;
+  padding: 4px 14px;
+  background: white;
+  border: 1px solid var(--line);
 }
 
 .btn-block {
@@ -346,31 +421,26 @@ input {
 
 kbd {
   font: inherit;
-  font-size: 0.75em;
-  background: rgba(0, 0, 0, 0.15);
-  border-radius: 4px;
-  padding: 1px 6px;
+  font-size: 15px;
+  font-weight: 700;
+  background: #d9dde3;
+  color: var(--text);
+  border-radius: 6px;
+  padding: 2px 7px;
   margin-right: 6px;
 }
 
-/* Bawah: tombol fungsi yang selalu sama */
-.fkeys {
-  display: flex;
-  gap: 12px;
-  padding: 12px 16px;
-  background: var(--panel);
-  border-top: 2px solid var(--grey);
-}
-
-.fkeys .btn {
-  flex: 1;
+.btn-green kbd,
+.btn-red kbd {
+  background: rgba(0, 0, 0, 0.2);
+  color: white;
 }
 
 /* Dialog */
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(17, 24, 39, 0.55);
+  background: rgba(15, 23, 42, 0.55);
   display: grid;
   place-items: center;
   z-index: 10;
@@ -378,8 +448,8 @@ kbd {
 
 .modal {
   background: white;
-  border-radius: 14px;
-  padding: 16px 24px;
+  border-radius: 20px;
+  padding: 24px 32px;
   width: 560px;
   max-height: 90vh;
   overflow: auto;
@@ -405,21 +475,31 @@ kbd {
   width: 100%;
   font-size: 26px;
   padding: 10px 14px;
-  border: 3px solid var(--grey-dark);
-  border-radius: 10px;
+  border: 2px solid var(--grey-dark);
+  border-radius: 12px;
   min-height: 56px;
+}
+
+.input-big:focus {
+  outline: none;
+  border: 3px solid var(--green);
+  box-shadow: 0 0 0 4px var(--green-soft);
 }
 
 .input-number {
   text-align: right;
-  font-size: 36px;
-  font-weight: 700;
+  font-size: 40px;
+  font-weight: 800;
 }
 
 .field-label {
   display: block;
   font-weight: 600;
-  margin: 12px 0;
+  margin: 16px 0 12px;
+}
+
+.field-label .input-big {
+  margin-top: 8px;
 }
 
 .hint {
@@ -513,19 +593,20 @@ kbd {
 
 .btn-method.selected {
   border-color: var(--green);
-  background: #dcfce7;
+  background: #f0fdf4;
+  color: var(--green-dark);
 }
 
 .quick-cash {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
 }
 
 .change {
-  background: #dcfce7;
-  border-radius: 12px;
-  padding: 8px 16px;
+  background: var(--green-soft);
+  border-radius: 16px;
+  padding: 12px 24px;
   margin-top: 12px;
   font-size: 26px;
 }
@@ -545,6 +626,7 @@ kbd {
 
 .change strong {
   font-size: 56px;
+  font-weight: 800;
   color: var(--green-dark);
 }
 
@@ -558,9 +640,11 @@ kbd {
 }
 
 .btn-finish {
-  margin-top: 12px;
-  min-height: 72px;
-  font-size: 28px;
+  margin-top: 16px;
+  min-height: 80px;
+  font-size: 30px;
+  font-weight: 800;
+  border-radius: 16px;
 }
 
 /* Pengaman salah pencet */
@@ -575,16 +659,16 @@ kbd {
 }
 
 .warning {
-  background: #fee2e2;
-  color: var(--red);
-  border-radius: 10px;
+  background: var(--red-soft);
+  color: #991b1b;
+  border-radius: 12px;
   padding: 10px 14px;
   font-size: 20px;
   font-weight: 700;
 }
 
 .change.change-warning {
-  background: #fee2e2;
+  background: var(--red-soft);
 }
 
 .change.change-warning strong {
@@ -603,4 +687,8 @@ kbd {
 .confirm-actions .btn {
   flex: 1;
   min-height: 60px;
+}
+
+.quick-cash .btn {
+  padding: 8px;
 }
