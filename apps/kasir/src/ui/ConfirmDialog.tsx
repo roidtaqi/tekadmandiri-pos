@@ -16,7 +16,16 @@ export function ConfirmDialog({ title, message, confirmLabel, onConfirm, onClose
   return (
     <Modal title={title} onClose={onClose}>
       <p className="confirm-message">{message}</p>
-      <div className="confirm-actions">
+      <div
+        className="confirm-actions"
+        onKeyDown={(event) => {
+          // Kiri/kanan pindah antara "Tidak" dan tombol hapus.
+          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+          event.preventDefault();
+          const buttons = event.currentTarget.querySelectorAll('button');
+          buttons[event.key === 'ArrowLeft' ? 0 : buttons.length - 1]?.focus();
+        }}
+      >
         <button type="button" className="btn btn-grey" autoFocus onClick={onClose}>
           Tidak
         </button>

@@ -31,6 +31,7 @@ export function LoginScreen({ backend, status, storeName, demoHint, onReady, onS
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
   const pinRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
 
   const counted = parseRupiah(cash);
   const opening = checkOpening(counted, status.previousDrawer);
@@ -44,8 +45,13 @@ export function LoginScreen({ backend, status, storeName, demoHint, onReady, onS
 
   const submit = async () => {
     setError(null);
-    if (!chosen) return setError('Pilih nama kamu dulu.');
+    if (!chosen) return setError('Pilih nama kamu dulu (bisa pakai panah atas/bawah).');
     if (pin.length < 4) return setError('Ketik PIN kamu.');
+    if (!open && cash === '' && document.activeElement === pinRef.current) {
+      // Enter di kolom PIN: lanjut ke kolom uang di laci.
+      formRef.current?.querySelector<HTMLInputElement>('input[aria-label="Uang di laci"]')?.focus();
+      return;
+    }
     setBusy(true);
     try {
       if (open) {
@@ -101,7 +107,19 @@ export function LoginScreen({ backend, status, storeName, demoHint, onReady, onS
       </header>
 
       <form
+        ref={formRef}
         className="staff-columns"
+        onKeyDown={(event) => {
+          // Panah atas/bawah memilih nama tanpa mouse; fokus tetap di kolom PIN.
+          if ((event.key !== 'ArrowDown' && event.key !== 'ArrowUp') || choices.length === 0) return;
+          event.preventDefault();
+          const at = choices.findIndex((u) => u.id === userId);
+          const step = event.key === 'ArrowDown' ? 1 : -1;
+          const next = at === -1 ? 0 : Math.min(choices.length - 1, Math.max(0, at + step));
+          setUserId(choices[next]!.id);
+          setError(null);
+          if (document.activeElement?.closest('.name-list')) pinRef.current?.focus();
+        }}
         onSubmit={(event) => {
           event.preventDefault();
           void submit();
@@ -109,7 +127,15 @@ export function LoginScreen({ backend, status, storeName, demoHint, onReady, onS
       >
         <section className="staff-card">
           <h1>{open ? `Lanjutkan shift ${open.cashierName}` : '1. Pilih nama kamu'}</h1>
-          {open && <p className="hint">Shift ini belum ditutup. Hanya {open.cashierName} yang bisa melanjutkan.</p>}
+          {open ? (
+            <p className="hint">Shift ini belum ditutup. Hanya {open.cashierName} yang bisa melanjutkan.</p>
+          ) : (
+            choices.length > 1 && (
+              <p className="hint keys-hint">
+                <kbd>↑</kbd> <kbd>↓</kbd> pilih nama, lalu ketik PIN
+              </p>
+            )
+          )}
           <div className="name-list" role="group" aria-label="Nama kasir">
             {choices.map((user) => (
               <button
@@ -131,7 +157,7 @@ export function LoginScreen({ backend, status, storeName, demoHint, onReady, onS
 
         <section className="staff-card">
           <h2>2. Ketik PIN</h2>
-          <PinInput ref={pinRef} value={pin} onChange={setPin} aria-label="PIN" autoFocus={choices.length === 1} />
+          <PinInput ref={pinRef} value={pin} onChange={setPin} aria-label="PIN" autoFocus />
           {!open && (
             <>
               <h2>3. Uang di laci</h2>

@@ -241,3 +241,55 @@ describe('layar penjualan', () => {
     expect(backend.sales[0]!.change).toBe(492_500);
   });
 });
+
+describe('tanpa mouse: tombol panah', () => {
+  it('picks quick cash with up/down and pays with Enter', async () => {
+    const { backend, user, scanCode } = setup();
+    await scanCode(INDOMIE);
+    await scanCode(AQUA);
+    await user.keyboard('{F8}');
+    const dialog = screen.getByRole('dialog', { name: 'Bayar' });
+    const cash = within(dialog).getByLabelText('Uang diterima');
+    expect(cash).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(cash).toHaveValue('7.500');
+    await user.keyboard('{ArrowDown}{ArrowDown}');
+    expect(cash).toHaveValue('9.000');
+    await user.keyboard('{ArrowUp}');
+    expect(cash).toHaveValue('8.000');
+    expect(within(dialog).getByTestId('change')).toHaveTextContent('Rp500');
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(backend.sales).toHaveLength(1));
+    expect(backend.sales[0]).toMatchObject({ cashReceived: 8_000, change: 500 });
+  });
+
+  it('switches payment method with left/right', async () => {
+    const { backend, user, scanCode } = setup();
+    await scanCode(INDOMIE);
+    await user.keyboard('{F8}');
+    const dialog = screen.getByRole('dialog', { name: 'Bayar' });
+    await user.keyboard('{ArrowRight}');
+    expect(within(dialog).getByRole('button', { name: 'QRIS' })).toHaveAttribute('aria-pressed', 'true');
+    await user.keyboard('{ArrowRight}');
+    expect(within(dialog).getByRole('button', { name: 'Transfer' })).toHaveAttribute('aria-pressed', 'true');
+    await user.keyboard('{ArrowLeft}{ArrowLeft}');
+    expect(within(dialog).getByRole('button', { name: 'Tunai' })).toHaveAttribute('aria-pressed', 'true');
+    // Uang tunai kurang: kiri/kanan memilih cara bayar sisanya.
+    await user.type(within(dialog).getByLabelText('Uang diterima'), '2000');
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByText(/QRIS toko/)).toBeInTheDocument();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(backend.sales).toHaveLength(1));
+  });
+
+  it('moves between Tidak and Hapus in the confirm dialog with left/right', async () => {
+    const { user, scanCode } = setup();
+    await scanCode(INDOMIE);
+    await user.click(screen.getByRole('button', { name: /Hapus Semua/ }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByRole('button', { name: 'Tidak' })).toHaveFocus();
+    await user.keyboard('{ArrowRight}');
+    await user.keyboard('{Enter}');
+    expect(screen.getByText('Keranjang kosong')).toBeInTheDocument();
+  });
+});
