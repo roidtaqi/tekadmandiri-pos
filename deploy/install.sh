@@ -89,7 +89,8 @@ fi
 # 6. Pasang aplikasi server.
 say "Memasang aplikasi server"
 cd "$APP_DIR"
-npm ci -w @tm/server -w @tm/web --no-audit --no-fund --loglevel=error
+# --include=dev: vite dibutuhkan untuk membangun web, walau NODE_ENV=production terbawa dari shell.
+npm ci --include=dev -w @tm/server -w @tm/web --no-audit --no-fund --loglevel=error
 # Web pemilik (dibuka di HP) dibangun di sini dan dilayani oleh server yang sama.
 npm run build:deploy -w @tm/web --silent
 # Layanan berjalan sebagai $APP_USER: kode harus bisa dibaca semua (tidak ada rahasia di sini).
