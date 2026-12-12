@@ -7,7 +7,7 @@ import {
   type PaymentResult,
   type Rupiah,
 } from '@tm/core';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Modal } from '../ui/Modal';
 
 type Mode = 'CASH' | 'QRIS' | 'TRANSFER';
@@ -83,10 +83,42 @@ export function PaymentDialog({ total, busy, onFinish, onClose }: PaymentDialogP
     if (next !== 'CASH') setCashText('');
   };
 
+  const options = mode === 'CASH' ? quickCashOptions(total) : [];
+  const optionIndex = cashText === '' ? -1 : options.indexOf(cash);
+  const showRemainder = mode === 'CASH' && cash > 0 && shortBy > 0;
+
+  // Tombol panah supaya kasir tidak perlu mouse:
+  // atas/bawah memilih pecahan uang, kiri/kanan memilih cara bayar
+  // (atau cara bayar sisa bila uang tunai kurang).
+  const onArrow = (event: KeyboardEvent) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (options.length === 0) return;
+      event.preventDefault();
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      const next = optionIndex === -1 ? 0 : Math.min(options.length - 1, Math.max(0, optionIndex + step));
+      setCashText(String(options[next]));
+      setRemainder(null);
+      setBigChangeOk(false);
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault();
+      const step = event.key === 'ArrowRight' ? 1 : -1;
+      if (showRemainder) {
+        const list = ['QRIS', 'TRANSFER'] as const;
+        const at = remainder === null ? (step === 1 ? -1 : list.length) : list.indexOf(remainder);
+        setRemainder(list[Math.min(list.length - 1, Math.max(0, at + step))]!);
+      } else {
+        const list: Mode[] = ['CASH', 'QRIS', 'TRANSFER'];
+        const next = list[Math.min(list.length - 1, Math.max(0, list.indexOf(mode) + step))]!;
+        if (next !== mode) chooseMode(next);
+      }
+    }
+  };
+
   return (
     <Modal title="Bayar" onClose={onClose} wide>
       <form
         className="pay"
+        onKeyDown={onArrow}
         onSubmit={(event) => {
           event.preventDefault();
           finish();
@@ -120,7 +152,14 @@ export function PaymentDialog({ total, busy, onFinish, onClose }: PaymentDialogP
         {mode === 'CASH' ? (
           <>
             <label className="field-label">
-              Uang diterima
+              <span className="label-row">
+                Uang diterima
+                <span className="keys-hint">
+                  <kbd>↑</kbd>
+                  <kbd>↓</kbd> pilih uang · <kbd>←</kbd>
+                  <kbd>→</kbd> cara bayar
+                </span>
+              </span>
               <input
                 className="input-big input-number"
                 autoFocus
@@ -136,11 +175,12 @@ export function PaymentDialog({ total, busy, onFinish, onClose }: PaymentDialogP
               />
             </label>
             <div className="quick-cash">
-              {quickCashOptions(total).map((amount, i) => (
+              {options.map((amount, i) => (
                 <button
                   key={amount}
                   type="button"
-                  className="btn btn-grey"
+                  className={`btn btn-grey ${i === optionIndex ? 'selected' : ''}`}
+                  aria-pressed={i === optionIndex}
                   onClick={() => {
                     setCashText(String(amount));
                     setRemainder(null);
@@ -167,10 +207,11 @@ export function PaymentDialog({ total, busy, onFinish, onClose }: PaymentDialogP
               </div>
             )}
 
-            {cash > 0 && shortBy > 0 && (
+            {showRemainder && (
               <div className="short">
                 <p>
-                  Uang kurang <strong>{formatRupiah(shortBy)}</strong>. Sisanya dibayar pakai:
+                  Uang kurang <strong>{formatRupiah(shortBy)}</strong>. Sisanya dibayar pakai (<kbd>←</kbd>{' '}
+                  <kbd>→</kbd>):
                 </p>
                 <div className="pay-methods">
                   {(['QRIS', 'TRANSFER'] as const).map((value) => (

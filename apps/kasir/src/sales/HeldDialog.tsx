@@ -16,8 +16,20 @@ interface HeldDialogProps {
 export function HeldDialog({ held, onResume, onClose }: HeldDialogProps) {
   return (
     <Modal title="Transaksi Ditahan" onClose={onClose}>
-      <p className="hint">Pilih belanjaan yang mau dilanjutkan.</p>
-      <ul className="search-results">
+      <p className="hint">
+        Pilih belanjaan yang mau dilanjutkan dengan <kbd>↑</kbd> <kbd>↓</kbd>, lalu <kbd>Enter</kbd>.
+      </p>
+      <ul
+        className="search-results"
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+          const buttons = [...event.currentTarget.querySelectorAll('button')];
+          const at = buttons.indexOf(event.target as HTMLButtonElement);
+          event.preventDefault();
+          const step = event.key === 'ArrowDown' ? 1 : -1;
+          buttons[Math.min(buttons.length - 1, Math.max(0, at + step))]?.focus();
+        }}
+      >
         {held.map((item, i) => {
           const summary = summarizeCart(item.cart);
           const time = item.heldAt.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });

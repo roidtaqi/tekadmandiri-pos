@@ -102,3 +102,18 @@ describe('alur masuk, jualan, dan tutup shift', () => {
     expect(await screen.findByLabelText('Scan barcode')).toBeInTheDocument();
   });
 });
+
+describe('layar masuk tanpa mouse', () => {
+  it('chooses the name with arrows, Enter moves from PIN to drawer cash', async () => {
+    const user = userEvent.setup();
+    render(<App backend={createDemoBackend()} />);
+    const pin = await screen.findByLabelText('PIN');
+    expect(pin).toHaveFocus();
+    await user.keyboard('{ArrowDown}{ArrowDown}');
+    expect(screen.getByRole('button', { name: /Siti/ })).toHaveAttribute('aria-pressed', 'true');
+    await user.keyboard('1111{Enter}');
+    expect(screen.getByLabelText('Uang di laci')).toHaveFocus();
+    await user.keyboard('100000{Enter}');
+    expect(await screen.findByLabelText('Scan barcode')).toBeInTheDocument();
+  });
+});

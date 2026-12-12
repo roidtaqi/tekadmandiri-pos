@@ -113,8 +113,20 @@ export function CloseShiftScreen({ backend, shift, admins, onClosed, onCancel }:
         >
           <p className="hint">
             Hitung semua uang di laci. Isi jumlah lembar atau keping tiap pecahan. Yang tidak ada biarkan kosong.
+            Pindah kolom dengan <kbd>↑</kbd> <kbd>↓</kbd>.
           </p>
-          <div className="count-grid">
+          <div
+            className="count-grid"
+            onKeyDown={(event) => {
+              // Panah atas/bawah pindah ke pecahan sebelumnya/berikutnya.
+              if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+              const inputs = [...event.currentTarget.querySelectorAll('input')];
+              const at = inputs.indexOf(event.target as HTMLInputElement);
+              if (at === -1) return;
+              event.preventDefault();
+              inputs[Math.min(inputs.length - 1, Math.max(0, at + (event.key === 'ArrowDown' ? 1 : -1)))]?.focus();
+            }}
+          >
             {COUNT_DENOMINATIONS.map((denomination, i) => {
               const key = String(denomination);
               const value = counts[key] ?? '';
