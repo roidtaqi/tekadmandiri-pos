@@ -294,7 +294,7 @@ describe.skipIf(!url)('server API', () => {
       noPrice: 1,
       products: [{ code: '8993200664993', name: 'CIMORY BANANA 200ML', unit: 'BTL', category: 'SUSU UHT', price: 7500, stock: 12 }],
     });
-    const noPrice = await app.inject({ method: 'GET', url: '/web-api/barang?tanpaHarga=1', headers: web });
+    const noPrice = await app.inject({ method: 'GET', url: '/web-api/barang?saring=tanpa-harga', headers: web });
     expect(noPrice.json().products.map((p: { code: string }) => p.code)).toEqual(['BARU']);
 
     // Kasir langsung menerima barang baru, tanpa modal.
@@ -321,5 +321,77 @@ describe.skipIf(!url)('server API', () => {
     const bad = await app.inject({ method: 'POST', url: '/web-api/barang/impor', headers: web, payload: { items: [{ code: '', name: 'x', unit: 'PCS' }] } });
     expect(bad.statusCode).toBe(400);
     expect(bad.json().error).toContain('barang ke-1');
+  });
+  it('lets the owner add and edit a product with units and wholesale prices', async () => {
+    await upsertOwner(db, 'Pak Owner', 'ubah@toko.id', 'rahasia123');
+    const ok = await app.inject({ method: 'POST', url: '/web-api/masuk', payload: { email: 'ubah@toko.id', password: 'rahasia123' } });
+    const web = { authorization: `Bearer ${ok.json().token}` };
+
+    const created = await app.inject({
+      method: 'POST',
+      url: '/web-api/barang',
+      headers: web,
+      payload: {
+        code: '8990000000017',
+        name: 'Kopi Sachet',
+        category: 'kopi',
+        cost: 1200,
+        isActive: true,
+        units: [{ name: 'pcs', contents: 1, barcode: '8990000000017', tiers: [{ minQty: 1, price: 1500 }] }],
+      },
+    });
+    expect(created.statusCode).toBe(200);
+    const product = created.json();
+    expect(product).toMatchObject({ category: 'KOPI', cost: 1200, stock: 0, units: [{ name: 'PCS', contents: 1 }] });
+
+    // Ubah: nama, tambah harga grosir, tambah satuan RENTENG isi 10.
+    const pcs = product.units[0];
+    const edited = await app.inject({
+      method: 'PUT',
+      url: `/web-api/barang/${product.id}`,
+      headers: web,
+      payload: {
+        ...product,
+        name: 'Kopi Sachet 20g',
+        units: [
+          { ...pcs, tiers: [{ minQty: 1, price: 1500 }, { minQty: 10, price: 1400 }] },
+          { name: 'RENTENG', contents: 10, barcode: '8990000000024', tiers: [{ minQty: 1, price: 14000 }] },
+        ],
+      },
+    });
+    expect(edited.statusCode).toBe(200);
+    const saved = edited.json() as Record<string, unknown>;
+    expect(edited.json().units).toEqual([
+      { id: pcs.id, name: 'PCS', contents: 1, barcode: '8990000000017', tiers: [{ minQty: 1, price: 1500 }, { minQty: 10, price: 1400 }] },
+      expect.objectContaining({ name: 'RENTENG', contents: 10, tiers: [{ minQty: 1, price: 14000 }] }),
+    ]);
+
+    const catalog = await app.inject({ method: 'GET', url: '/api/catalog', headers: auth });
+    const kopi = catalog.json().products.find((p: { id: string }) => p.id === product.id);
+    expect(kopi.name).toBe('Kopi Sachet 20g');
+    expect(kopi.units.map((u: { name: string }) => u.name)).toEqual(['PCS', 'RENTENG']);
+
+    // Kode kembar, barcode milik barang lain, dan isian salah ditolak dengan pesan jelas.
+    const other = (await db.query(`SELECT id, code FROM products WHERE id <> $1 LIMIT 1`, [product.id])).rows[0];
+    const sameCode = await app.inject({ method: 'PUT', url: `/web-api/barang/${product.id}`, headers: web, payload: { ...saved, code: other.code } });
+    expect(sameCode.statusCode).toBe(409);
+    expect(sameCode.json().error).toContain('sudah dipakai');
+    const noSmallest = await app.inject({
+      method: 'PUT',
+      url: `/web-api/barang/${product.id}`,
+      headers: web,
+      payload: { ...saved, units: [{ name: 'DUS', contents: 40, tiers: [] }] },
+    });
+    expect(noSmallest.json().error).toContain('satuan terkecil');
+
+    // Sembunyikan: hilang dari kasir.
+    await app.inject({ method: 'PUT', url: `/web-api/barang/${product.id}`, headers: web, payload: { ...saved, isActive: false } });
+    const after = await app.inject({ method: 'GET', url: '/api/catalog', headers: auth });
+    expect(after.json().products.some((p: { id: string }) => p.id === product.id)).toBe(false);
+    const hidden = await app.inject({ method: 'GET', url: '/web-api/barang?saring=disembunyikan', headers: web });
+    expect(hidden.json()).toMatchObject({ hidden: 1, products: [{ id: product.id }] });
+
+    const categories = await app.inject({ method: 'GET', url: '/web-api/kategori', headers: web });
+    expect(categories.json().categories).toContain('KOPI');
   });
 });

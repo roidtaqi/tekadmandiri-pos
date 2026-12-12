@@ -610,6 +610,117 @@ button.product-row {
   gap: 10px;
 }
 
+/* Formulir barang */
+.head-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.link-button.left {
+  align-self: flex-start;
+  padding: 0;
+}
+
+.link-button.danger {
+  color: var(--red);
+}
+
+.form-card {
+  gap: 14px;
+}
+
+.form-card .row-head {
+  padding-bottom: 0;
+}
+
+.form-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.field input:disabled {
+  background: var(--grey);
+  color: var(--muted);
+}
+
+.stock-value {
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  font-weight: 600;
+}
+
+.check input {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--green);
+}
+
+.tiers {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tier-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 40px;
+  gap: 8px;
+  align-items: center;
+}
+
+.tier-row > input {
+  min-height: 48px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0 12px;
+  font: inherit;
+  font-size: 16px;
+  min-width: 0;
+}
+
+.tier-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.tier-qty {
+  width: 64px;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 16px;
+}
+
+.icon-button {
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--grey);
+  font-size: 20px;
+  cursor: pointer;
+}
+
+.icon-space {
+  width: 40px;
+}
+
 details summary {
   cursor: pointer;
 }
