@@ -944,3 +944,18 @@ kbd {
   font-weight: 400;
   color: var(--muted);
 }
+
+.staff-actions {
+  display: flex;
+  gap: 12px;
+}
+
+.status.warn {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.status.off {
+  background: var(--grey);
+  color: var(--muted);
+}

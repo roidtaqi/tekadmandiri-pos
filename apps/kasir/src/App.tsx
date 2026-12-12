@@ -2,6 +2,7 @@ import type { Product, ReceiptStore } from '@tm/core';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createBackend, type KasirBackend, type Shift, type StaffStatus } from './backend';
 import { SalesScreen } from './sales/SalesScreen';
+import { useSync } from './sync';
 import { CloseShiftScreen } from './staff/CloseShiftScreen';
 import { LoginScreen } from './staff/LoginScreen';
 import { SetupAdminScreen } from './staff/SetupAdminScreen';
@@ -22,6 +23,8 @@ export function App({ backend: injected }: { backend?: KasirBackend }) {
   const [shift, setShift] = useState<Shift | null>(null);
   const [closing, setClosing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const sync = useSync(backend, (catalog) => setLoaded((prev) => (prev ? { ...prev, catalog } : prev)));
 
   const refreshStatus = useCallback(() => {
     backend.staffStatus().then(setStatus, (err: unknown) => setError(String(err)));
@@ -66,6 +69,7 @@ export function App({ backend: injected }: { backend?: KasirBackend }) {
         demoHint={backend.kind === 'demo' ? 'Mode demo: PIN Admin 1234, PIN Siti 1111.' : undefined}
         onReady={setShift}
         onStatusChange={refreshStatus}
+        onServerChange={sync.restart}
       />
     );
   } else {
@@ -82,6 +86,7 @@ export function App({ backend: injected }: { backend?: KasirBackend }) {
             cashier={{ id: shift.cashierId, name: shift.cashierName }}
             shiftId={shift.id}
             onCloseShift={() => setClosing(true)}
+          sync={backend.kind === 'tauri' ? { state: sync.state, push: () => void sync.push() } : undefined}
           />
         )}
         {closing && (
@@ -94,6 +99,7 @@ export function App({ backend: injected }: { backend?: KasirBackend }) {
               setClosing(false);
               setShift(null);
               refreshStatus();
+              void sync.push();
             }}
           />
         )}

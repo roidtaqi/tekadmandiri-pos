@@ -1,6 +1,6 @@
 import type { Product, ReceiptLine, ReceiptStore } from '@tm/core';
 import { createDemoStaff } from './demoStaff';
-import type { KasirBackend, SaleRecord, SavedSale } from './types';
+import type { KasirBackend, SaleRecord, SavedSale, SyncSettings } from './types';
 
 function product(
   id: string,
@@ -76,13 +76,16 @@ export const demoStore: ReceiptStore = {
 };
 
 export function createDemoBackend(
-  products: Product[] = demoProducts,
+  initialProducts: Product[] = demoProducts,
   options: { seedUsers?: boolean } = { seedUsers: true },
 ): KasirBackend & {
   sales: SaleRecord[];
   printed: { lines: ReceiptLine[]; openDrawer: boolean }[];
 } {
+  let products = initialProducts;
   const sales: SaleRecord[] = [];
+  const synced = new Set<string>();
+  let settings: SyncSettings = { serverUrl: '', deviceKey: '' };
   const printed: { lines: ReceiptLine[]; openDrawer: boolean }[] = [];
   return {
     kind: 'demo',
@@ -99,7 +102,24 @@ export function createDemoBackend(
     async printReceipt(lines, openDrawer) {
       printed.push({ lines, openDrawer });
     },
-    pendingSales: async () => sales.length,
+    pendingSales: async () => sales.filter((sale) => !synced.has(sale.id)).length,
+    syncSettings: async () => settings,
+    async saveSyncSettings({ serverUrl, deviceKey }) {
+      settings = { serverUrl: serverUrl.trim().replace(/\/+$/, ''), deviceKey: deviceKey.trim() };
+    },
+    syncOutbox: async () => ({
+      users: [],
+      shifts: [],
+      cashMovements: [],
+      sales: sales.filter((sale) => !synced.has(sale.id)),
+    }),
+    async markSynced(result) {
+      for (const id of result.sales) synced.add(id);
+      return sales.filter((sale) => !synced.has(sale.id)).length;
+    },
+    async replaceCatalog(next) {
+      products = next;
+    },
     ...createDemoStaff(sales, options),
   };
 }

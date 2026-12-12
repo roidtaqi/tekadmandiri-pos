@@ -2,6 +2,7 @@ import { checkOpening, formatRupiah, parseRupiah } from '@tm/core';
 import { useRef, useState } from 'react';
 import type { KasirBackend, Shift, StaffStatus, StaffUser } from '../backend';
 import { AddUserDialog } from './AddUserDialog';
+import { ServerSettingsDialog } from './ServerSettingsDialog';
 import { ErrorText, MoneyInput, PinInput, errorMessage } from './fields';
 
 interface LoginScreenProps {
@@ -12,6 +13,8 @@ interface LoginScreenProps {
   demoHint?: string;
   onReady: (shift: Shift) => void;
   onStatusChange: () => void;
+  /** Dipanggil setelah admin mengubah alamat server. */
+  onServerChange?: () => void;
 }
 
 /**
@@ -19,7 +22,15 @@ interface LoginScreenProps {
  * Bila shift sebelumnya belum ditutup (misalnya PC mati), hanya kasir shift itu
  * yang bisa melanjutkan.
  */
-export function LoginScreen({ backend, status, storeName, demoHint, onReady, onStatusChange }: LoginScreenProps) {
+export function LoginScreen({
+  backend,
+  status,
+  storeName,
+  demoHint,
+  onReady,
+  onStatusChange,
+  onServerChange,
+}: LoginScreenProps) {
   const open = status.currentShift;
   const choices = open ? status.users.filter((u) => u.id === open.cashierId) : status.users;
   const [userId, setUserId] = useState<string | null>(choices.length === 1 ? choices[0]!.id : null);
@@ -30,6 +41,7 @@ export function LoginScreen({ backend, status, storeName, demoHint, onReady, onS
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [serverOpen, setServerOpen] = useState(false);
   const pinRef = useRef<HTMLInputElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
 
@@ -99,11 +111,16 @@ export function LoginScreen({ backend, status, storeName, demoHint, onReady, onS
             })}
           </div>
         </div>
-        {!open && (
-          <button type="button" className="btn btn-topbar" onClick={() => setAdding(true)}>
-            Tambah Kasir
+        <div className="staff-actions">
+          <button type="button" className="btn btn-topbar" onClick={() => setServerOpen(true)}>
+            Pengaturan Server
           </button>
-        )}
+          {!open && (
+            <button type="button" className="btn btn-topbar" onClick={() => setAdding(true)}>
+              Tambah Kasir
+            </button>
+          )}
+        </div>
       </header>
 
       <form
@@ -198,6 +215,17 @@ export function LoginScreen({ backend, status, storeName, demoHint, onReady, onS
         </section>
       </form>
 
+      {serverOpen && (
+        <ServerSettingsDialog
+          backend={backend}
+          users={status.users}
+          onClose={() => setServerOpen(false)}
+          onSaved={() => {
+            setServerOpen(false);
+            onServerChange?.();
+          }}
+        />
+      )}
       {adding && (
         <AddUserDialog
           backend={backend}

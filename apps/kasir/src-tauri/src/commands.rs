@@ -59,7 +59,7 @@ pub fn print_receipt(state: State<'_, AppState>, lines: Vec<ReceiptLine>, open_d
 
 #[tauri::command]
 pub fn pending_sales(state: State<'_, AppState>) -> Result<i64, String> {
-    state.db.lock().map_err(err)?.pending_sales().map_err(err)
+    state.db.lock().map_err(err)?.pending_count()
 }
 
 // ---- Akun dan shift (staff.rs) ----
@@ -154,4 +154,46 @@ pub fn close_shift(
 ) -> Result<ClosedShift, String> {
     let approver = approver.as_ref().map(|a| (a.user_id.as_str(), a.pin.as_str()));
     state.db.lock().map_err(err)?.close_shift(&shift_id, &notes, left_in_drawer, reason.as_deref(), approver)
+}
+
+// ---- Kirim ke server (sync.rs) ----
+
+use crate::sync::{Outbox, Synced, SyncSettings};
+
+#[tauri::command]
+pub fn sync_settings(state: State<'_, AppState>) -> Result<SyncSettings, String> {
+    state.db.lock().map_err(err)?.sync_settings()
+}
+
+#[tauri::command]
+pub fn set_sync_settings(
+    state: State<'_, AppState>,
+    admin_id: String,
+    admin_pin: String,
+    server_url: String,
+    device_key: String,
+) -> Result<(), String> {
+    let settings = SyncSettings { server_url, device_key };
+    state.db.lock().map_err(err)?.set_sync_settings(&admin_id, &admin_pin, &settings)
+}
+
+#[tauri::command]
+pub fn sync_outbox(state: State<'_, AppState>) -> Result<Outbox, String> {
+    state.db.lock().map_err(err)?.outbox()
+}
+
+#[tauri::command]
+pub fn mark_synced(state: State<'_, AppState>, synced: Synced) -> Result<i64, String> {
+    let mut db = state.db.lock().map_err(err)?;
+    db.mark_synced(&synced, &chrono::Local::now().to_rfc3339())?;
+    db.pending_count()
+}
+
+/// Mengganti salinan barang dengan data dari server.
+#[tauri::command]
+pub fn replace_catalog(state: State<'_, AppState>, products: Vec<Value>) -> Result<(), String> {
+    if products.is_empty() {
+        return Ok(());
+    }
+    state.db.lock().map_err(err)?.replace_catalog(&products, &chrono::Local::now().to_rfc3339()).map_err(err)
 }
