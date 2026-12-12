@@ -8,6 +8,7 @@ import { LoginGuard, login, logout, sessionUser, type WebUser } from './auth';
 import { loadCatalog } from './catalog';
 import type { Db } from './db';
 import { kasirSyncBody, receiveFromKasir } from './kasirSync';
+import { exportProducts, importBody, importProducts, listProducts, listQuery, priceBody, setPrice } from './products';
 import { salesOfDay, summary, type Period } from './reports';
 import { recordSale, saleSchema } from './sales';
 
@@ -124,6 +125,35 @@ export function buildApp(db: Db, options: AppOptions = {}): FastifyInstance {
     const query = dayQuery.safeParse(request.query);
     if (!query.success) return reply.code(400).send({ error: 'Tanggal tidak valid.' });
     return { sales: await salesOfDay(db, query.data.date) };
+  });
+
+  app.get('/web-api/barang', async (request, reply) => {
+    const query = listQuery.safeParse(request.query);
+    if (!query.success) return reply.code(400).send({ error: 'Pencarian tidak valid.' });
+    return listProducts(db, query.data);
+  });
+
+  app.get('/web-api/barang/ekspor', async () => ({ products: await exportProducts(db) }));
+
+  app.post('/web-api/barang/impor', async (request, reply) => {
+    const body = importBody.safeParse(request.body);
+    if (!body.success) {
+      const issue = body.error.issues[0];
+      const row = typeof issue?.path[1] === 'number' ? ` (barang ke-${issue.path[1] + 1})` : '';
+      return reply.code(400).send({ error: `Data barang tidak valid${row}.` });
+    }
+    return importProducts(db, body.data, request.webUser!.id);
+  });
+
+  app.post('/web-api/barang/:id/harga', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const body = priceBody.safeParse(request.body);
+    if (!z.uuid().safeParse(id).success || !body.success) {
+      return reply.code(400).send({ error: 'Harga jual harus angka rupiah lebih dari 0.' });
+    }
+    const product = await setPrice(db, id, body.data, request.webUser!.id);
+    if (!product) return reply.code(404).send({ error: 'Barang tidak ditemukan.' });
+    return product;
   });
 
   // Tampilan web pemilik (hasil build apps/web) dilayani dari server yang sama.

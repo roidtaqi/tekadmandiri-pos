@@ -7,3 +7,4 @@ export * from './receipt';
 export * from './search';
 export * from './pricing';
 export * from './shift';
+export * from './productImport';

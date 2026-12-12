@@ -19,7 +19,7 @@ export function MorePage({ user, onSignOut }: { user: WebUser; onSignOut: () => 
       </section>
       <section className="card">
         <strong>Segera hadir</strong>
-        <p className="muted">Persetujuan harga, stok perlu dibeli, dan notifikasi HP.</p>
+        <p className="muted">Isi dan ubah harga, persetujuan harga, stok perlu dibeli, dan notifikasi HP.</p>
       </section>
       <button type="button" className="btn btn-grey" onClick={onSignOut}>
         Keluar
