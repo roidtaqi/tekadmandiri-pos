@@ -256,4 +256,70 @@ describe.skipIf(!url)('server API', () => {
     const res = await app.inject({ method: 'POST', url: '/web-api/masuk', payload: { email: 'owner@toko.id', password: 'rahasia123' } });
     expect(res.statusCode).toBe(429);
   });
+  it('imports products from a file and updates them on a second import', async () => {
+    // Email lain: email pada tes sebelumnya sudah terkunci karena salah password.
+    await upsertOwner(db, 'Pak Owner', 'impor@toko.id', 'rahasia123');
+    const ok = await app.inject({ method: 'POST', url: '/web-api/masuk', payload: { email: 'impor@toko.id', password: 'rahasia123' } });
+    const web = { authorization: `Bearer ${ok.json().token}` };
+
+    const first = await app.inject({
+      method: 'POST',
+      url: '/web-api/barang/impor',
+      headers: web,
+      payload: {
+        items: [
+          { code: '8993200664993', name: 'CIMORY BANANA', unit: 'PCS', category: 'SUSU UHT', barcode: '8993200664993', stock: 12 },
+          { code: 'PLASTIK K', name: 'PLASTIK KHARISMA', unit: 'PAK', category: 'PLASTIK', cost: 9000, price: 12000 },
+        ],
+      },
+    });
+    expect(first.json()).toEqual({ created: 2, updated: 0, pricesSet: 1, barcodeTaken: [] });
+
+    const second = await app.inject({
+      method: 'POST',
+      url: '/web-api/barang/impor',
+      headers: web,
+      payload: {
+        items: [
+          { code: '8993200664993', name: 'CIMORY BANANA 200ML', unit: 'BTL', price: 7500, stock: 99 },
+          { code: 'BARU', name: 'BARANG BARU', unit: 'PCS', barcode: '8993200664993' },
+        ],
+      },
+    });
+    expect(second.json()).toEqual({ created: 1, updated: 1, pricesSet: 1, barcodeTaken: ['BARU (8993200664993)'] });
+
+    const list = await app.inject({ method: 'GET', url: '/web-api/barang?q=cimory', headers: web });
+    expect(list.json()).toMatchObject({
+      total: 1,
+      noPrice: 1,
+      products: [{ code: '8993200664993', name: 'CIMORY BANANA 200ML', unit: 'BTL', category: 'SUSU UHT', price: 7500, stock: 12 }],
+    });
+    const noPrice = await app.inject({ method: 'GET', url: '/web-api/barang?tanpaHarga=1', headers: web });
+    expect(noPrice.json().products.map((p: { code: string }) => p.code)).toEqual(['BARU']);
+
+    // Kasir langsung menerima barang baru, tanpa modal.
+    const catalog = await app.inject({ method: 'GET', url: '/api/catalog', headers: auth });
+    const cimory = catalog.json().products.find((p: { code: string }) => p.code === '8993200664993');
+    expect(cimory.units).toEqual([{ name: 'BTL', contents: 1, barcode: '8993200664993', tiers: [{ minQty: 1, price: 7500 }] }]);
+
+    // Pemilik mengisi harga barang yang belum punya harga; langsung berlaku di kasir.
+    const baru = noPrice.json().products[0];
+    const priced = await app.inject({
+      method: 'POST',
+      url: `/web-api/barang/${baru.id}/harga`,
+      headers: web,
+      payload: { price: 5000, cost: 4200 },
+    });
+    expect(priced.json()).toMatchObject({ code: 'BARU', price: 5000, cost: 4200 });
+    const rejected = await app.inject({ method: 'POST', url: `/web-api/barang/${baru.id}/harga`, headers: web, payload: { price: 0 } });
+    expect(rejected.statusCode).toBe(400);
+    const exported = await app.inject({ method: 'GET', url: '/web-api/barang/ekspor', headers: web });
+    expect(exported.json().products.map((p: { code: string }) => p.code)).toEqual(expect.arrayContaining(['PLASTIK K', '8993200664993', 'BARU']));
+    const audit = await db.query(`SELECT action FROM audit_log WHERE entity = 'product' ORDER BY id`);
+    expect(audit.rows.map((row) => row.action)).toEqual(['IMPORT_PRODUCTS', 'IMPORT_PRODUCTS', 'SET_PRICE']);
+
+    const bad = await app.inject({ method: 'POST', url: '/web-api/barang/impor', headers: web, payload: { items: [{ code: '', name: 'x', unit: 'PCS' }] } });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().error).toContain('barang ke-1');
+  });
 });
