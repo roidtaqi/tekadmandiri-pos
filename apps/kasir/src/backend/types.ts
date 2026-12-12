@@ -84,6 +84,28 @@ export interface SavedSale {
   receiptNumber: string;
 }
 
+/** Alamat server dan kunci perangkat, diatur admin di Pengaturan Server. */
+export interface SyncSettings {
+  serverUrl: string;
+  deviceKey: string;
+}
+
+/** Data yang belum terkirim ke server, dalam bentuk yang diterima POST /api/kasir/sync. */
+export interface Outbox {
+  users: { id: string }[];
+  shifts: { id: string; closedAt: string | null }[];
+  cashMovements: { id: string }[];
+  sales: { id: string }[];
+}
+
+/** Balasan server: id yang sudah tersimpan di sana. */
+export interface Synced {
+  users: string[];
+  shifts: { id: string; closed: boolean }[];
+  cashMovements: string[];
+  sales: string[];
+}
+
 /**
  * Semua yang dibutuhkan layar kasir dari luar. Di aplikasi Tauri ini dilayani
  * Rust (SQLite, printer ESC/POS, laci). Di browser biasa dipakai versi demo.
@@ -97,8 +119,17 @@ export interface KasirBackend {
   saveSale(sale: SaleRecord): Promise<SavedSale>;
   /** Cetak struk; bila openDrawer true, laci dibuka lewat printer. */
   printReceipt(lines: ReceiptLine[], openDrawer: boolean): Promise<void>;
-  /** Jumlah transaksi yang belum terkirim ke server. */
+  /** Jumlah data (transaksi, shift, kas, akun) yang belum terkirim ke server. */
   pendingSales(): Promise<number>;
+
+  // Kirim ke server.
+  syncSettings(): Promise<SyncSettings>;
+  saveSyncSettings(input: SyncSettings & { adminId: string; adminPin: string }): Promise<void>;
+  syncOutbox(): Promise<Outbox>;
+  /** Menandai data terkirim; mengembalikan sisa yang belum terkirim. */
+  markSynced(synced: Synced): Promise<number>;
+  /** Mengganti salinan barang dengan data dari server. */
+  replaceCatalog(products: Product[]): Promise<void>;
 
   // Akun dan shift. Semua aturan ditegakkan di sini (Rust), bukan hanya di layar.
   staffStatus(): Promise<StaffStatus>;

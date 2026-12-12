@@ -230,7 +230,7 @@ impl Db {
         Err("PIN salah. Coba lagi.".into())
     }
 
-    fn require_admin(&self, admin_id: &str, admin_pin: &str) -> Result<User> {
+    pub(crate) fn require_admin(&self, admin_id: &str, admin_pin: &str) -> Result<User> {
         let user = self.verify_pin(admin_id, admin_pin)?;
         if user.role != Role::Admin {
             return Err("Butuh PIN admin.".into());
@@ -384,7 +384,7 @@ impl Db {
         self.conn
             .execute(
                 "UPDATE shifts SET closed_at = ?2, counted_notes = ?3, counted_cash = ?4, expected_cash = ?5,
-                    closing_reason = ?6, approved_by = ?7, left_in_drawer = ?8
+                    closing_reason = ?6, approved_by = ?7, left_in_drawer = ?8, synced_at = NULL
                  WHERE id = ?1 AND closed_at IS NULL",
                 params![shift_id, now(), notes_json, counted, expected, reason, approved_by, left_in_drawer],
             )

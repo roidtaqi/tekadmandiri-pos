@@ -9,6 +9,8 @@ import { migrate } from './migrate';
  * misalnya postgres://postgres@localhost:5432/tm_test. Tanpa itu, tes dilewati.
  */
 const url = process.env.TEST_DATABASE_URL;
+const KEY = 'kunci-tes-rahasia';
+const auth = { authorization: `Bearer ${KEY}` };
 
 describe.skipIf(!url)('server API', () => {
   let db: Db;
@@ -19,7 +21,7 @@ describe.skipIf(!url)('server API', () => {
     db = createPool(url);
     await db.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
     await migrate(db);
-    app = buildApp(db);
+    app = buildApp(db, { deviceKey: KEY });
   });
 
   afterAll(async () => {
@@ -28,7 +30,7 @@ describe.skipIf(!url)('server API', () => {
   });
 
   beforeEach(async () => {
-    await db.query('TRUNCATE sales, stock_movements, price_tiers, product_units, products, categories CASCADE');
+    await db.query('TRUNCATE sales, cash_movements, shifts, users, stock_movements, price_tiers, product_units, products, categories CASCADE');
     const category = await db.query<{ id: string }>(`INSERT INTO categories (name) VALUES ('Mi Instan') RETURNING id`);
     const product = await db.query<{ id: string }>(
       `INSERT INTO products (code, name, category_id, stock, avg_cost) VALUES ('089686010947', 'Indomie Goreng 85g', $1, 480, 2900) RETURNING id`,
@@ -83,7 +85,7 @@ describe.skipIf(!url)('server API', () => {
   });
 
   it('serves the catalog in the core Product shape without cost', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/catalog' });
+    const res = await app.inject({ method: 'GET', headers: auth, url: '/api/catalog' });
     const [product] = res.json().products;
     expect(product).toEqual({
       id: productId,
@@ -102,9 +104,9 @@ describe.skipIf(!url)('server API', () => {
 
   it('records a sale once, lowers stock and stores cost', async () => {
     const s = sale();
-    const first = await app.inject({ method: 'POST', url: '/api/sales/sync', payload: { sales: [s] } });
+    const first = await app.inject({ method: 'POST', headers: auth, url: '/api/sales/sync', payload: { sales: [s] } });
     expect(first.json().results).toEqual([{ id: s.id, status: 'created' }]);
-    const again = await app.inject({ method: 'POST', url: '/api/sales/sync', payload: { sales: [s] } });
+    const again = await app.inject({ method: 'POST', headers: auth, url: '/api/sales/sync', payload: { sales: [s] } });
     expect(again.json().results).toEqual([{ id: s.id, status: 'duplicate' }]);
 
     const stock = await db.query('SELECT stock FROM products WHERE id = $1', [productId]);
@@ -118,7 +120,7 @@ describe.skipIf(!url)('server API', () => {
   it('rejects inconsistent sales without blocking the rest', async () => {
     const good = sale();
     const bad = sale({ total: 1 });
-    const res = await app.inject({ method: 'POST', url: '/api/sales/sync', payload: { sales: [bad, good] } });
+    const res = await app.inject({ method: 'POST', headers: auth, url: '/api/sales/sync', payload: { sales: [bad, good] } });
     const results = res.json().results;
     expect(results[0]).toMatchObject({ id: bad.id, status: 'rejected' });
     expect(results[0].error).toContain('Total tidak sama');
@@ -128,5 +130,75 @@ describe.skipIf(!url)('server API', () => {
   it('keeps the audit log append-only', async () => {
     await db.query(`INSERT INTO audit_log (action, entity) VALUES ('PRICE_CHANGE', 'product')`);
     await expect(db.query('DELETE FROM audit_log')).rejects.toThrow('tidak boleh');
+  });
+
+  it('refuses /api without the device key', async () => {
+    const none = await app.inject({ method: 'GET', url: '/api/catalog' });
+    expect(none.statusCode).toBe(401);
+    const wrong = await app.inject({ method: 'GET', url: '/api/catalog', headers: { authorization: 'Bearer salah' } });
+    expect(wrong.statusCode).toBe(401);
+    const health = await app.inject({ method: 'GET', url: '/health' });
+    expect(health.statusCode).toBe(200);
+  });
+
+  it('receives users, shifts, cash movements and sales from the kasir PC', async () => {
+    const kasirId = randomUUID();
+    const shiftId = randomUUID();
+    const openShift = {
+      id: shiftId,
+      cashierId: kasirId,
+      openedAt: '2026-12-12T00:00:00+08:00',
+      openingCounted: 100000,
+      openingExpected: null,
+      openingReason: null,
+      closedAt: null,
+      countedNotes: null,
+      countedCash: null,
+      expectedCash: null,
+      closingReason: null,
+      approvedBy: null,
+      leftInDrawer: null,
+    };
+    const movement = {
+      id: randomUUID(),
+      shiftId,
+      direction: 'OUT',
+      amount: 10000,
+      reason: 'Beli galon',
+      createdAt: '2026-12-12T01:00:00+08:00',
+    };
+    const s = sale({ cashierId: kasirId, shiftId });
+    const payload = {
+      users: [{ id: kasirId, name: 'Siti', role: 'KASIR', isActive: true, createdAt: '2026-12-11T00:00:00+08:00' }],
+      shifts: [openShift],
+      cashMovements: [movement],
+      sales: [s, sale({ total: 1 })],
+    };
+    const res = await app.inject({ method: 'POST', url: '/api/kasir/sync', headers: auth, payload });
+    const body = res.json();
+    expect(body.users).toEqual([kasirId]);
+    expect(body.shifts).toEqual([{ id: shiftId, closed: false }]);
+    expect(body.cashMovements).toEqual([movement.id]);
+    expect(body.sales).toEqual([s.id]);
+    expect(body.rejected).toHaveLength(1);
+    expect(body.rejected[0]).toMatchObject({ kind: 'sale' });
+
+    // Kiriman ulang aman, lalu shift ditutup.
+    const closed = { ...openShift, closedAt: '2026-12-12T08:00:00+08:00', countedNotes: { '100000': 1 }, countedCash: 100000,
+      expectedCash: 129600, closingReason: 'salah kembalian', leftInDrawer: 50000 };
+    const again = await app.inject({
+      method: 'POST', url: '/api/kasir/sync', headers: auth,
+      payload: { ...payload, shifts: [closed], sales: [s] },
+    });
+    expect(again.json()).toMatchObject({ shifts: [{ id: shiftId, closed: true }], sales: [s.id], rejected: [] });
+    // Kiriman lama (shift masih buka) tidak membuka shift yang sudah tutup.
+    await app.inject({ method: 'POST', url: '/api/kasir/sync', headers: auth, payload: { shifts: [openShift] } });
+
+    const shift = await db.query('SELECT closed_at IS NOT NULL AS closed, counted_cash, difference_reason, left_in_drawer FROM shifts');
+    expect(shift.rows).toEqual([{ closed: true, counted_cash: 100000, difference_reason: 'salah kembalian', left_in_drawer: 50000 }]);
+    const count = await db.query('SELECT COUNT(*)::int AS n FROM sales WHERE shift_id = $1 AND cashier_id = $2', [shiftId, kasirId]);
+    expect(count.rows[0].n).toBe(1);
+    const moves = await db.query('SELECT COUNT(*)::int AS n FROM cash_movements');
+    expect(moves.rows[0].n).toBe(1);
   });
 });

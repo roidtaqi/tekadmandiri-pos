@@ -10,6 +10,8 @@ import type {
   ShiftSummary,
   StaffStatus,
   StaffUser,
+  Outbox,
+  SyncSettings,
 } from './types';
 
 /** id semua barang contoh, untuk mengenali bila katalog masih data contoh. */
@@ -43,6 +45,14 @@ export function createTauriBackend(): KasirBackend {
     shiftSummary: (shiftId) => invoke<ShiftSummary>('shift_summary', { shiftId }),
     addCashMovement: (input) => invoke<void>('add_cash_movement', { ...input }),
     closeShift: (input) => invoke<ClosedShift>('close_shift', { ...input }),
+    syncSettings: () => invoke<SyncSettings>('sync_settings'),
+    saveSyncSettings: (input) => invoke<void>('set_sync_settings', { ...input }),
+    syncOutbox: () => invoke<Outbox>('sync_outbox'),
+    markSynced: (synced) => invoke<number>('mark_synced', { synced }),
+    async replaceCatalog(products) {
+      await invoke<void>('replace_catalog', { products });
+      sample = false;
+    },
   };
 }
 

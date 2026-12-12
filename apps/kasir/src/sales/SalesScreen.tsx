@@ -18,6 +18,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { Cashier, KasirBackend, SaleRecord } from '../backend';
 import { CashOutDialog } from '../staff/CashOutDialog';
+import type { SyncState } from '../sync';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { playError, playOk } from '../ui/sound';
 import { HeldDialog, type HeldCart } from './HeldDialog';
@@ -60,6 +61,8 @@ interface SalesScreenProps {
   shiftId?: string;
   /** Dipanggil saat kasir menekan Tutup Shift (F10) dan keranjang sudah kosong. */
   onCloseShift?: () => void;
+  /** Keadaan kiriman ke server; push() mengirim segera (dipanggil setelah transaksi). */
+  sync?: { state: SyncState; push: () => void };
   now?: () => Date;
 }
 
@@ -72,6 +75,7 @@ export function SalesScreen({
   cashier,
   shiftId,
   onCloseShift,
+  sync,
   now = () => new Date(),
 }: SalesScreenProps) {
   const [cart, setCart] = useState<Cart>(emptyCart);
@@ -304,6 +308,7 @@ export function SalesScreen({
       });
     }
     backend.pendingSales().then(setPending, () => undefined);
+    sync?.push();
   };
 
   const onScanKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -380,9 +385,13 @@ export function SalesScreen({
         <div className="topbar-info">
           <span className="cashier">Kasir: {cashier.name}</span>
           <span className="clock">{clock.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</span>
-          <span className={`status ${online ? 'online' : 'offline'}`}>
-            {online ? '● Online' : `● Offline${pending > 0 ? `, ${pending} transaksi menunggu dikirim` : ''}`}
-          </span>
+          {sync ? (
+            <SyncPill state={sync.state} />
+          ) : (
+            <span className={`status ${online ? 'online' : 'offline'}`}>
+              {online ? '● Online' : `● Offline${pending > 0 ? `, ${pending} transaksi menunggu dikirim` : ''}`}
+            </span>
+          )}
           {shiftId && (
             <button type="button" className="btn btn-topbar" onClick={() => setDialog({ kind: 'cashOut' })}>
               Kas Keluar
@@ -654,4 +663,23 @@ export function SalesScreen({
       )}
     </div>
   );
+}
+
+/** Tanda kiriman ke server di bilah atas. Kasir cukup melihat warna dan angkanya. */
+function SyncPill({ state }: { state: SyncState }) {
+  const waiting = state.pending > 0 ? `, ${state.pending} menunggu dikirim` : '';
+  if (state.kind === 'off') {
+    return <span className="status off">● Belum tersambung server</span>;
+  }
+  if (state.kind === 'offline') {
+    return <span className="status offline">● Offline{waiting}</span>;
+  }
+  if (state.kind === 'error') {
+    return (
+      <span className="status warn" title={state.message}>
+        ● Gagal kirim{waiting}
+      </span>
+    );
+  }
+  return <span className="status online">● Online{waiting}</span>;
 }

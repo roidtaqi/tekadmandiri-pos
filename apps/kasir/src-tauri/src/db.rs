@@ -149,13 +149,12 @@ impl Db {
         tx.commit()
     }
 
-    fn setting<T: for<'de> Deserialize<'de> + Default>(&self, key: &str) -> rusqlite::Result<T> {
+    pub(crate) fn setting<T: for<'de> Deserialize<'de> + Default>(&self, key: &str) -> rusqlite::Result<T> {
         let raw: Option<String> =
             self.conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| row.get(0)).optional()?;
         Ok(raw.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
     }
 
-    #[allow(dead_code)] // Dipakai layar Pengaturan (tahap berikutnya).
     pub fn set_setting<T: Serialize>(&self, key: &str, value: &T) -> rusqlite::Result<()> {
         let json = serde_json::to_string(value).expect("pengaturan bisa diserialisasi");
         self.conn.execute(
@@ -223,6 +222,7 @@ impl Db {
         Ok(number)
     }
 
+    #[cfg(test)]
     pub fn pending_sales(&self) -> rusqlite::Result<i64> {
         self.conn.query_row("SELECT COUNT(*) FROM sales WHERE synced_at IS NULL", [], |row| row.get(0))
     }
