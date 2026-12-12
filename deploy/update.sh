@@ -6,6 +6,7 @@ cd "$APP_DIR"
 /usr/local/bin/tmpos-backup
 git pull -q --ff-only origin main
 npm ci --omit=dev -w @tm/server --no-audit --no-fund --loglevel=error
+chmod -R a+rX "$APP_DIR"
 install -m 755 deploy/backup.sh /usr/local/bin/tmpos-backup
 install -m 755 deploy/update.sh /usr/local/bin/tmpos-update
 systemctl restart tekadmandiri-pos

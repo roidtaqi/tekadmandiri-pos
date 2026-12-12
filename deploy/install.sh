@@ -73,8 +73,8 @@ if [ ! -f "$ENV_FILE" ]; then
   IP=$(curl -fsS4 https://api.ipify.org || hostname -I | awk '{print $1}')
   read -r -p "Nama domain untuk server (kosongkan bila belum punya): " DOMAIN
   DOMAIN=${DOMAIN:-$(echo "$IP" | tr . -).sslip.io}
-  umask 077
-  cat > "$ENV_FILE" <<ENV
+  # Hanya file rahasia ini yang dibuat tertutup; umask tidak boleh bocor ke langkah lain.
+  (umask 077 && cat > "$ENV_FILE") <<ENV
 DATABASE_URL=postgres://$DB_USER:$DB_PASS@localhost:5432/$DB_NAME
 KASIR_DEVICE_KEY=$DEVICE_KEY
 PORT=3000
@@ -90,6 +90,8 @@ fi
 say "Memasang aplikasi server"
 cd "$APP_DIR"
 npm ci --omit=dev -w @tm/server --no-audit --no-fund --loglevel=error
+# Layanan berjalan sebagai $APP_USER: kode harus bisa dibaca semua (tidak ada rahasia di sini).
+chmod -R a+rX "$APP_DIR"
 
 cat > /etc/systemd/system/tekadmandiri-pos.service <<UNIT
 [Unit]
