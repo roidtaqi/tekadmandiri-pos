@@ -72,6 +72,10 @@ describe('alur masuk, jualan, dan tutup shift', () => {
     await user.click(await screen.findByRole('button', { name: /Siti/ }));
     await user.type(screen.getByLabelText('PIN'), '1111');
     await user.type(screen.getByLabelText('Uang di laci'), '90000{Enter}');
+    // Belum cocok: hitung ulang dulu tanpa melihat selisihnya.
+    expect(await screen.findByTestId('recount')).toHaveTextContent('Hitung ulang');
+    expect(screen.queryByLabelText('Alasan selisih')).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText('Uang di laci'), '90000{Enter}');
     expect(await screen.findByLabelText('Alasan selisih')).toBeInTheDocument();
     expect(screen.getByText(/kurang/)).toHaveTextContent('Rp10.000');
   });
