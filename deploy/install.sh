@@ -89,7 +89,9 @@ fi
 # 6. Pasang aplikasi server.
 say "Memasang aplikasi server"
 cd "$APP_DIR"
-npm ci --omit=dev -w @tm/server --no-audit --no-fund --loglevel=error
+npm ci -w @tm/server -w @tm/web --no-audit --no-fund --loglevel=error
+# Web pemilik (dibuka di HP) dibangun di sini dan dilayani oleh server yang sama.
+npm run build:deploy -w @tm/web --silent
 # Layanan berjalan sebagai $APP_USER: kode harus bisa dibaca semua (tidak ada rahasia di sini).
 chmod -R a+rX "$APP_DIR"
 
@@ -128,6 +130,7 @@ systemctl reload caddy || systemctl restart caddy
 # 8. Backup database tiap malam jam 23.30, disimpan 14 hari.
 install -m 755 "$APP_DIR/deploy/backup.sh" /usr/local/bin/tmpos-backup
 install -m 755 "$APP_DIR/deploy/update.sh" /usr/local/bin/tmpos-update
+install -m 755 "$APP_DIR/deploy/owner.sh" /usr/local/bin/tmpos-pemilik
 mkdir -p "$BACKUP_DIR" && chown postgres "$BACKUP_DIR" && chmod 700 "$BACKUP_DIR"
 echo "30 23 * * * root /usr/local/bin/tmpos-backup" > /etc/cron.d/tmpos-backup
 
@@ -148,5 +151,6 @@ echo "   Kunci perangkat: $KASIR_DEVICE_KEY"
 echo
 echo " Simpan kunci ini di tempat aman. Lihat lagi kapan saja dengan:"
 echo "   grep KASIR_DEVICE_KEY $ENV_FILE"
+echo " Buat akun pemilik untuk web: tmpos-pemilik"
 echo " Perbarui aplikasi server: tmpos-update"
 echo "=================================================================="

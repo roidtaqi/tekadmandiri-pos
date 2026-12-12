@@ -1,9 +1,14 @@
 import { timingSafeEqual } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { LoginGuard, login, logout, sessionUser, type WebUser } from './auth';
 import { loadCatalog } from './catalog';
 import type { Db } from './db';
 import { kasirSyncBody, receiveFromKasir } from './kasirSync';
+import { salesOfDay, summary, type Period } from './reports';
 import { recordSale, saleSchema } from './sales';
 
 const syncBody = z.object({ sales: z.array(z.unknown()).max(500) });
@@ -11,7 +16,20 @@ const syncBody = z.object({ sales: z.array(z.unknown()).max(500) });
 export interface AppOptions {
   /** Kunci rahasia PC kasir. Tanpa ini, semua /api ditolak. Default: env KASIR_DEVICE_KEY. */
   deviceKey?: string;
+  /** Folder hasil build web pemilik. Default: apps/web/dist bila ada. */
+  webDir?: string | null;
 }
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    webUser?: WebUser;
+  }
+}
+
+const DEFAULT_WEB_DIR = fileURLToPath(new URL('../../web/dist/', import.meta.url));
+const loginBody = z.object({ email: z.string().max(200), password: z.string().max(200) });
+const periodQuery = z.object({ period: z.enum(['hari', '7hari', 'bulan']).default('hari') });
+const dayQuery = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) });
 
 function sameKey(given: string, expected: string): boolean {
   const a = Buffer.from(given);
@@ -30,6 +48,13 @@ export function buildApp(db: Db, options: AppOptions = {}): FastifyInstance {
     reply.header('Access-Control-Allow-Headers', 'Authorization, Content-Type');
     reply.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     if (request.method === 'OPTIONS') return reply.code(204).send();
+    if (request.url.startsWith('/web-api/') && !request.url.startsWith('/web-api/masuk')) {
+      const token = (request.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
+      const user = await sessionUser(db, token);
+      if (!user) return reply.code(401).send({ error: 'Silakan masuk lagi.' });
+      request.webUser = user;
+      return;
+    }
     if (!request.url.startsWith('/api/')) return;
     if (!deviceKey) return reply.code(503).send({ error: 'Server belum diatur: KASIR_DEVICE_KEY kosong.' });
     const given = (request.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
@@ -69,6 +94,49 @@ export function buildApp(db: Db, options: AppOptions = {}): FastifyInstance {
     }
     return { results };
   });
+
+  // ---- Web pemilik ----
+  const guard = new LoginGuard();
+
+  app.post('/web-api/masuk', async (request, reply) => {
+    const body = loginBody.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'Isi email dan password.' });
+    const result = await login(db, guard, body.data.email, body.data.password);
+    if (result === 'locked') return reply.code(429).send({ error: 'Terlalu banyak salah. Coba lagi 5 menit lagi.' });
+    if (result === 'wrong') return reply.code(401).send({ error: 'Email atau password salah.' });
+    return result;
+  });
+
+  app.post('/web-api/keluar', async (request) => {
+    await logout(db, (request.headers.authorization ?? '').replace(/^Bearer\s+/i, ''));
+    return { ok: true };
+  });
+
+  app.get('/web-api/saya', async (request) => request.webUser);
+
+  app.get('/web-api/ringkasan', async (request, reply) => {
+    const query = periodQuery.safeParse(request.query);
+    if (!query.success) return reply.code(400).send({ error: 'Periode tidak dikenal.' });
+    return summary(db, query.data.period as Period);
+  });
+
+  app.get('/web-api/penjualan', async (request, reply) => {
+    const query = dayQuery.safeParse(request.query);
+    if (!query.success) return reply.code(400).send({ error: 'Tanggal tidak valid.' });
+    return { sales: await salesOfDay(db, query.data.date) };
+  });
+
+  // Tampilan web pemilik (hasil build apps/web) dilayani dari server yang sama.
+  const webDir = options.webDir === undefined ? DEFAULT_WEB_DIR : options.webDir;
+  if (webDir && existsSync(webDir)) {
+    app.register(fastifyStatic, { root: webDir, wildcard: false });
+    app.setNotFoundHandler((request, reply) => {
+      if (request.method === 'GET' && !request.url.startsWith('/api/') && !request.url.startsWith('/web-api/')) {
+        return reply.sendFile('index.html');
+      }
+      return reply.code(404).send({ error: 'Tidak ditemukan.' });
+    });
+  }
 
   return app;
 }

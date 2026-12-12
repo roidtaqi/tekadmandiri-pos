@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from './app';
+import { upsertOwner } from './auth';
 import { createPool, type Db } from './db';
 import { migrate } from './migrate';
 
@@ -21,7 +22,7 @@ describe.skipIf(!url)('server API', () => {
     db = createPool(url);
     await db.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
     await migrate(db);
-    app = buildApp(db, { deviceKey: KEY });
+    app = buildApp(db, { deviceKey: KEY, webDir: null });
   });
 
   afterAll(async () => {
@@ -30,7 +31,7 @@ describe.skipIf(!url)('server API', () => {
   });
 
   beforeEach(async () => {
-    await db.query('TRUNCATE sales, cash_movements, shifts, users, stock_movements, price_tiers, product_units, products, categories CASCADE');
+    await db.query('TRUNCATE web_sessions, sales, cash_movements, shifts, users, stock_movements, price_tiers, product_units, products, categories CASCADE');
     const category = await db.query<{ id: string }>(`INSERT INTO categories (name) VALUES ('Mi Instan') RETURNING id`);
     const product = await db.query<{ id: string }>(
       `INSERT INTO products (code, name, category_id, stock, avg_cost) VALUES ('089686010947', 'Indomie Goreng 85g', $1, 480, 2900) RETURNING id`,
@@ -200,5 +201,59 @@ describe.skipIf(!url)('server API', () => {
     expect(count.rows[0].n).toBe(1);
     const moves = await db.query('SELECT COUNT(*)::int AS n FROM cash_movements');
     expect(moves.rows[0].n).toBe(1);
+  });
+
+  it('lets the owner log in and see today in the store time zone', async () => {
+    await upsertOwner(db, 'Pak Owner', 'Owner@Toko.id', 'rahasia123');
+    const wrong = await app.inject({ method: 'POST', url: '/web-api/masuk', payload: { email: 'owner@toko.id', password: 'salah' } });
+    expect(wrong.statusCode).toBe(401);
+    const noSession = await app.inject({ method: 'GET', url: '/web-api/ringkasan' });
+    expect(noSession.statusCode).toBe(401);
+
+    const ok = await app.inject({ method: 'POST', url: '/web-api/masuk', payload: { email: 'OWNER@toko.id', password: 'rahasia123' } });
+    const { token, user } = ok.json();
+    expect(user).toMatchObject({ name: 'Pak Owner', role: 'PEMILIK' });
+    const web = { authorization: `Bearer ${token}` };
+
+    const kasirId = randomUUID();
+    const shiftId = randomUUID();
+    const now = new Date().toISOString();
+    await app.inject({
+      method: 'POST', url: '/api/kasir/sync', headers: auth,
+      payload: {
+        users: [{ id: kasirId, name: 'Siti', role: 'KASIR', isActive: true, createdAt: now }],
+        shifts: [{ id: shiftId, cashierId: kasirId, openedAt: now, openingCounted: 100000, openingExpected: null,
+          openingReason: null, closedAt: null, countedNotes: null, countedCash: null, expectedCash: null,
+          closingReason: null, approvedBy: null, leftInDrawer: null }],
+        cashMovements: [{ id: randomUUID(), shiftId, direction: 'OUT', amount: 5000, reason: 'Beli galon', createdAt: now }],
+        sales: [sale({ createdAt: now, cashierId: kasirId, shiftId })],
+      },
+    });
+
+    const res = await app.inject({ method: 'GET', url: '/web-api/ringkasan?period=hari', headers: web });
+    const body = res.json();
+    expect(body).toMatchObject({ total: 39600, count: 1, average: 39600, grossProfit: 39600 - 2900 * 12 });
+    expect(body.payments).toEqual([{ method: 'CASH', amount: 39600 }]);
+    expect(body.daily).toHaveLength(7);
+    expect(body.daily[6].total).toBe(39600);
+    expect(body.cashiers[0]).toMatchObject({ name: 'Siti', transactions: 1, total: 39600, closedAt: null });
+    expect(body.topProducts[0]).toMatchObject({ name: 'Indomie Goreng 85g', qty: 12, total: 39600 });
+    expect(body.cashOut).toMatchObject({ total: 5000, items: [{ reason: 'Beli galon', cashier: 'Siti' }] });
+
+    const day = await app.inject({ method: 'GET', url: `/web-api/penjualan?date=${body.to}`, headers: web });
+    expect(day.json().sales[0]).toMatchObject({ cashier: 'Siti', total: 39600, methods: ['CASH'] });
+
+    await app.inject({ method: 'POST', url: '/web-api/keluar', headers: web });
+    const after = await app.inject({ method: 'GET', url: '/web-api/saya', headers: web });
+    expect(after.statusCode).toBe(401);
+  });
+
+  it('locks an email after 5 wrong passwords', async () => {
+    await upsertOwner(db, 'Pak Owner', 'owner@toko.id', 'rahasia123');
+    for (let i = 0; i < 5; i++) {
+      await app.inject({ method: 'POST', url: '/web-api/masuk', payload: { email: 'owner@toko.id', password: 'x' } });
+    }
+    const res = await app.inject({ method: 'POST', url: '/web-api/masuk', payload: { email: 'owner@toko.id', password: 'rahasia123' } });
+    expect(res.statusCode).toBe(429);
   });
 });

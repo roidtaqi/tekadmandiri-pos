@@ -5,10 +5,13 @@ APP_DIR=/opt/tekadmandiri-pos
 cd "$APP_DIR"
 /usr/local/bin/tmpos-backup
 git pull -q --ff-only origin main
-npm ci --omit=dev -w @tm/server --no-audit --no-fund --loglevel=error
+npm ci -w @tm/server -w @tm/web --no-audit --no-fund --loglevel=error
+# Web pemilik (dibuka di HP) dibangun di sini dan dilayani oleh server yang sama.
+npm run build:deploy -w @tm/web --silent
 chmod -R a+rX "$APP_DIR"
 install -m 755 deploy/backup.sh /usr/local/bin/tmpos-backup
 install -m 755 deploy/update.sh /usr/local/bin/tmpos-update
+install -m 755 deploy/owner.sh /usr/local/bin/tmpos-pemilik
 systemctl restart tekadmandiri-pos
 sleep 5
 curl -fsS localhost:3000/health >/dev/null && echo "Server sudah versi terbaru: $(git log -1 --format='%h %s')"
