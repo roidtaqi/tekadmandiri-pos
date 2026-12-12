@@ -5,7 +5,8 @@ APP_DIR=/opt/tekadmandiri-pos
 cd "$APP_DIR"
 /usr/local/bin/tmpos-backup
 git pull -q --ff-only origin main
-npm ci -w @tm/server -w @tm/web --no-audit --no-fund --loglevel=error
+# --include=dev: vite dibutuhkan untuk membangun web, walau NODE_ENV=production terbawa dari shell.
+npm ci --include=dev -w @tm/server -w @tm/web --no-audit --no-fund --loglevel=error
 # Web pemilik (dibuka di HP) dibangun di sini dan dilayani oleh server yang sama.
 npm run build:deploy -w @tm/web --silent
 chmod -R a+rX "$APP_DIR"
