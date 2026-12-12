@@ -959,3 +959,10 @@ kbd {
   background: var(--grey);
   color: var(--muted);
 }
+
+/* Tutup shift: minta hitung ulang sebelum selisih tampil */
+.notice.notice-warning {
+  margin: 0 0 12px;
+  background: var(--warn);
+  color: #92400e;
+}

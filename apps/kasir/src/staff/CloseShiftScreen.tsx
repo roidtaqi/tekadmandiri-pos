@@ -25,6 +25,8 @@ type Step = 'count' | 'check' | 'done';
 /**
  * Tutup shift dengan hitung buta: kasir mengisi jumlah lembar/keping tiap
  * pecahan dulu. Jumlah seharusnya dan selisih baru tampil setelah itu.
+ * Bila hitungan pertama belum cocok, kasir diminta menghitung ulang sekali
+ * (tanpa diberi tahu besar selisihnya) sebelum diminta alasan.
  */
 export function CloseShiftScreen({ backend, shift, admins, onClosed, onCancel }: CloseShiftScreenProps) {
   const [step, setStep] = useState<Step>('count');
@@ -37,6 +39,8 @@ export function CloseShiftScreen({ backend, shift, admins, onClosed, onCancel }:
   const [result, setResult] = useState<ClosedShift | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // 0 = hitungan pertama, 1 = sudah diminta hitung ulang karena belum cocok.
+  const [recount, setRecount] = useState(0);
 
   const notes = Object.fromEntries(
     Object.entries(counts)
@@ -50,8 +54,15 @@ export function CloseShiftScreen({ backend, shift, admins, onClosed, onCancel }:
     setError(null);
     setBusy(true);
     try {
-      setSummary(await backend.shiftSummary(shift.id));
-      setStep('check');
+      const fresh = await backend.shiftSummary(shift.id);
+      setSummary(fresh);
+      if (recount === 0 && checkCash(counted, fresh.expectedCash).kind !== 'pas') {
+        // Belum cocok: hitung ulang dari awal dulu, selisihnya belum ditampilkan.
+        setRecount(1);
+        setCounts({});
+      } else {
+        setStep('check');
+      }
     } catch (err) {
       setError(errorMessage(err));
     }
@@ -106,11 +117,17 @@ export function CloseShiftScreen({ backend, shift, admins, onClosed, onCancel }:
     <Modal title={`Tutup Shift ${shift.cashierName}`} onClose={onCancel} wide>
       {step === 'count' ? (
         <form
+          key={recount}
           onSubmit={(event) => {
             event.preventDefault();
             void toCheck();
           }}
         >
+          {recount > 0 && (
+            <div className="notice notice-warning" role="alert" data-testid="recount">
+              Hitungan belum cocok dengan catatan. Hitung ulang semua uang di laci dengan teliti, lalu isi lagi dari awal.
+            </div>
+          )}
           <p className="hint">
             Hitung semua uang di laci. Isi jumlah lembar atau keping tiap pecahan. Yang tidak ada biarkan kosong.
             Pindah kolom dengan <kbd>↑</kbd> <kbd>↓</kbd>.

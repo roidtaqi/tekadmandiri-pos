@@ -38,6 +38,8 @@ export function LoginScreen({
   const [cash, setCash] = useState('');
   const [reason, setReason] = useState('');
   const [askReason, setAskReason] = useState(false);
+  // Hitungan pertama yang belum cocok diminta dihitung ulang dulu, baru ditanya alasan.
+  const [recount, setRecount] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -76,6 +78,13 @@ export function LoginScreen({
         return setError('Hitung uang di laci, lalu ketik jumlahnya. Laci kosong? Ketik 0.');
       }
       // Hitung buta: selisih baru ditunjukkan setelah kasir mengetik hitungannya.
+      if (opening.needsReason && !recount) {
+        setRecount(true);
+        setCash('');
+        setBusy(false);
+        formRef.current?.querySelector<HTMLInputElement>('input[aria-label="Uang di laci"]')?.focus();
+        return;
+      }
       if (opening.needsReason && !reason.trim()) {
         setAskReason(true);
         setBusy(false);
@@ -187,6 +196,12 @@ export function LoginScreen({
                 }}
               />
               <p className="hint">Hitung semua uang di laci sebelum mulai jualan.</p>
+              {recount && !askReason && (
+                <div className="short" role="alert" data-testid="recount">
+                  Hitungan belum cocok dengan uang yang ditinggal shift sebelumnya. Hitung ulang uang di laci dengan
+                  teliti, lalu ketik lagi.
+                </div>
+              )}
               {askReason && opening.needsReason && (
                 <div className="short">
                   <p>

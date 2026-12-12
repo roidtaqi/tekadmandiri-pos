@@ -53,6 +53,12 @@ describe('alur masuk, jualan, dan tutup shift', () => {
     await user.keyboard('{F10}');
     await user.type(await screen.findByLabelText('Jumlah Rp100.000'), '1');
     await user.type(screen.getByLabelText('Jumlah Rp50.000'), '1{Enter}');
+    // Belum cocok: diminta hitung ulang dulu, tanpa melihat selisihnya.
+    expect(await screen.findByTestId('recount')).toHaveTextContent('Hitung ulang');
+    expect(screen.queryByTestId('difference')).not.toBeInTheDocument();
+    expect(screen.getByTestId('counted')).toHaveTextContent('Rp0');
+    await user.type(screen.getByLabelText('Jumlah Rp100.000'), '1');
+    await user.type(screen.getByLabelText('Jumlah Rp50.000'), '1{Enter}');
     const diff = await screen.findByTestId('difference');
     expect(diff).toHaveTextContent('Uang kurang');
     expect(diff).toHaveTextContent('Rp43.500');
@@ -65,6 +71,10 @@ describe('alur masuk, jualan, dan tutup shift', () => {
     // 7. Kembali ke layar masuk; shift berikutnya dibandingkan dengan Rp100.000.
     await user.click(await screen.findByRole('button', { name: /Siti/ }));
     await user.type(screen.getByLabelText('PIN'), '1111');
+    await user.type(screen.getByLabelText('Uang di laci'), '90000{Enter}');
+    // Belum cocok: hitung ulang dulu tanpa melihat selisihnya.
+    expect(await screen.findByTestId('recount')).toHaveTextContent('Hitung ulang');
+    expect(screen.queryByLabelText('Alasan selisih')).not.toBeInTheDocument();
     await user.type(screen.getByLabelText('Uang di laci'), '90000{Enter}');
     expect(await screen.findByLabelText('Alasan selisih')).toBeInTheDocument();
     expect(screen.getByText(/kurang/)).toHaveTextContent('Rp10.000');

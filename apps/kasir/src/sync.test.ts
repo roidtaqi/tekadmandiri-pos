@@ -85,6 +85,14 @@ describe('kirim ke server', () => {
     expect(await backend.loadCatalog()).toEqual(fresh);
   });
 
+  it('leaves out products that have no price yet', async () => {
+    const backend = await backendWithServer();
+    const priced = { ...demoProducts[0]!, name: 'Ada Harga' };
+    const unpriced = { ...demoProducts[1]!, units: demoProducts[1]!.units.map((unit) => ({ ...unit, tiers: [] })) };
+    expect(await pullCatalog(backend, (async () => json({ products: [unpriced] })) as typeof fetch)).toBeNull();
+    expect(await pullCatalog(backend, (async () => json({ products: [priced, unpriced] })) as typeof fetch)).toEqual([priced]);
+  });
+
   it('tests the connection before saving', async () => {
     const ok = (async () => json({ products: [] })) as typeof fetch;
     expect(await testConnection({ serverUrl: 'https://pos.contoh.id', deviceKey: 'k' }, ok)).toBeNull();

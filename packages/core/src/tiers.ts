@@ -36,6 +36,11 @@ export function nextTier(unit: ProductUnit, qty: number): PriceTier | null {
   return sortedTiers(unit).find((tier) => tier.minQty > qty) ?? null;
 }
 
+/** Barang boleh tampil di kasir bila minimal satu satuannya sudah punya harga. */
+export function hasAnyPrice(product: Product): boolean {
+  return product.units.some((unit) => unit.tiers.length > 0);
+}
+
 /** Validasi data harga sebelum disimpan (dipakai admin dan impor). */
 export function validateTiers(tiers: readonly PriceTier[]): string[] {
   const errors: string[] = [];
