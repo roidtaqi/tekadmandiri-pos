@@ -12,7 +12,7 @@ data menunggu di PC kasir dan terkirim otomatis saat tersambung lagi.
 
 ## 2. Masuk ke VPS
 
-Di PC Windows, buka **PowerShell** lalu ketik (ganti dengan IP VPS):
+Buka **Terminal** (Ubuntu) atau **PowerShell** (Windows), lalu ketik (ganti dengan IP VPS):
 
 ```
 ssh root@103.xxx.xxx.xxx
