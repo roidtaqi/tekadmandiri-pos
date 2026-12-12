@@ -1,4 +1,5 @@
 // Membuat akun pemilik untuk web: npm run owner -w @tm/server (atau tmpos-pemilik di VPS).
+import { spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { upsertOwner } from './auth';
 import { createPool } from './db';
@@ -14,7 +15,14 @@ async function ask(prompt: string): Promise<string> {
 }
 const name = (await ask('Nama pemilik: ')).trim();
 const email = (await ask('Email untuk masuk: ')).trim();
-const password = await ask('Password (minimal 8 huruf): ');
+// Sembunyikan ketikan password di layar (hanya bila diketik langsung di terminal).
+const hide = process.stdin.isTTY;
+if (hide) spawnSync('stty', ['-echo'], { stdio: 'inherit' });
+const password = await ask('Password (minimal 8 huruf, tidak tampil saat diketik): ');
+if (hide) {
+  spawnSync('stty', ['echo'], { stdio: 'inherit' });
+  process.stdout.write('\n');
+}
 rl.close();
 
 const db = createPool();
