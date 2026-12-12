@@ -296,6 +296,9 @@ describe.skipIf(!url)('server API', () => {
     });
     const noPrice = await app.inject({ method: 'GET', url: '/web-api/barang?saring=tanpa-harga', headers: web });
     expect(noPrice.json().products.map((p: { code: string }) => p.code)).toEqual(['BARU']);
+    // Barang tanpa harga tidak dikirim ke kasir.
+    const beforePrice = await app.inject({ method: 'GET', url: '/api/catalog', headers: auth });
+    expect(beforePrice.json().products.some((p: { code: string }) => p.code === 'BARU')).toBe(false);
 
     // Kasir langsung menerima barang baru, tanpa modal.
     const catalog = await app.inject({ method: 'GET', url: '/api/catalog', headers: auth });
@@ -311,6 +314,8 @@ describe.skipIf(!url)('server API', () => {
       payload: { price: 5000, cost: 4200 },
     });
     expect(priced.json()).toMatchObject({ code: 'BARU', price: 5000, cost: 4200 });
+    const afterPrice = await app.inject({ method: 'GET', url: '/api/catalog', headers: auth });
+    expect(afterPrice.json().products.some((p: { code: string }) => p.code === 'BARU')).toBe(true);
     const rejected = await app.inject({ method: 'POST', url: `/web-api/barang/${baru.id}/harga`, headers: web, payload: { price: 0 } });
     expect(rejected.statusCode).toBe(400);
     const exported = await app.inject({ method: 'GET', url: '/web-api/barang/ekspor', headers: web });

@@ -1,4 +1,4 @@
-import type { Product } from '@tm/core';
+import { hasAnyPrice, type Product } from '@tm/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { KasirBackend, Synced, SyncSettings } from './backend';
 
@@ -81,9 +81,11 @@ export async function pullCatalog(backend: KasirBackend, fetchFn: Fetch = fetch)
   try {
     const response = await call(fetchFn, `${settings.serverUrl}/api/catalog`, { headers: authHeaders(settings) });
     if (!response.ok) return null;
-    const { products } = (await response.json()) as { products: Product[] };
-    // Server belum berisi barang: tetap pakai salinan yang ada.
-    if (!Array.isArray(products) || products.length === 0) return null;
+    const body = (await response.json()) as { products: Product[] };
+    // Barang tanpa harga tidak ditampilkan di kasir (server versi baru sudah menyaringnya juga).
+    const products = Array.isArray(body.products) ? body.products.filter(hasAnyPrice) : [];
+    // Server belum berisi barang berharga: tetap pakai salinan yang ada.
+    if (products.length === 0) return null;
     await backend.replaceCatalog(products);
     return products;
   } catch {

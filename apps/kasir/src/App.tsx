@@ -1,4 +1,4 @@
-import type { Product, ReceiptStore } from '@tm/core';
+import { hasAnyPrice, type Product, type ReceiptStore } from '@tm/core';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createBackend, type KasirBackend, type Shift, type StaffStatus } from './backend';
 import { SalesScreen } from './sales/SalesScreen';
@@ -33,7 +33,8 @@ export function App({ backend: injected }: { backend?: KasirBackend }) {
   useEffect(() => {
     Promise.all([backend.loadCatalog(), backend.getStore(), backend.staffStatus()])
       .then(([catalog, store, staff]) => {
-        setLoaded({ catalog, store });
+        // Barang yang belum punya harga tidak ditampilkan di kasir.
+        setLoaded({ catalog: catalog.filter(hasAnyPrice), store });
         setStatus(staff);
       })
       .catch((err: unknown) => setError(String(err)));

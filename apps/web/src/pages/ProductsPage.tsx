@@ -348,7 +348,7 @@ function ImportPanel({ onClose, onExpired }: { onClose: () => void; onExpired: (
             {missing.length > 0 && (
               <p className="note-amber">
                 Tidak ada di file: {missing.map((k) => COLUMN_LABEL[k]!.toLowerCase()).join(', ')}.
-                {missing.includes('price') && ' Barang tetap masuk, tapi kasir belum bisa menjualnya sampai harganya diisi.'}
+                {missing.includes('price') && ' Barang tetap masuk, tapi belum muncul di kasir sampai harganya diisi.'}
               </p>
             )}
             <p className="small muted">
