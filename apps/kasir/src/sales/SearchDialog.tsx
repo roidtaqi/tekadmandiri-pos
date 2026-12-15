@@ -1,5 +1,5 @@
 import { formatRupiah, searchProducts, type Product, type SearchIndexEntry } from '@tm/core';
-import { useMemo, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Modal } from '../ui/Modal';
 
 export interface SearchChoice {
@@ -25,14 +25,20 @@ function retailPrice(product: Product, unitIndex: number): string {
 export function SearchDialog({ index, initialQuery = '', title, onChoose, onClose }: SearchDialogProps) {
   const [query, setQuery] = useState(initialQuery);
   const [active, setActive] = useState(0);
+  const listRef = useRef<HTMLUListElement>(null);
 
   const rows = useMemo<SearchChoice[]>(
     () =>
-      searchProducts(index, query, 20).flatMap((product) =>
+      searchProducts(index, query, 50).flatMap((product) =>
         product.units.map((_, unitIndex) => ({ product, unitIndex })),
       ),
     [index, query],
   );
+
+  // Baris yang dipilih dengan panah selalu terlihat: daftar ikut bergulir sendiri.
+  useEffect(() => {
+    listRef.current?.children[active]?.scrollIntoView?.({ block: 'nearest' });
+  }, [active, rows]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'ArrowDown') {
@@ -62,8 +68,8 @@ export function SearchDialog({ index, initialQuery = '', title, onChoose, onClos
         }}
         onKeyDown={onKeyDown}
       />
-      <p className="hint">Panah atas/bawah untuk memilih, Enter untuk memasukkan.</p>
-      <ul className="search-results" role="listbox" aria-label="Hasil pencarian">
+      <p className="hint">Panah atas/bawah untuk memilih (daftar ikut bergulir), Enter untuk memasukkan.</p>
+      <ul ref={listRef} className="search-results" role="listbox" aria-label="Hasil pencarian">
         {rows.map((row, i) => {
           const unit = row.product.units[row.unitIndex]!;
           const noPrice = unit.tiers.length === 0;
