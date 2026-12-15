@@ -975,3 +975,40 @@ kbd {
   background: var(--warn);
   color: #92400e;
 }
+
+/* Baris yang sedang dipilih (keranjang dan cari barang) harus jelas terlihat dari jauh. */
+.search-results li.active,
+.cart-table tr.selected td {
+  background: #dbeafe;
+  color: var(--text);
+  box-shadow:
+    inset 0 3px 0 #1d4ed8,
+    inset 0 -3px 0 #1d4ed8;
+}
+
+.search-results li.active {
+  box-shadow: inset 0 0 0 3px #1d4ed8;
+  border-radius: 10px;
+}
+
+.search-results li.active .result-name {
+  font-weight: 800;
+}
+
+.cart-table tr.selected td:first-child {
+  box-shadow:
+    inset 6px 0 0 #1d4ed8,
+    inset 0 3px 0 #1d4ed8,
+    inset 0 -3px 0 #1d4ed8;
+}
+
+.cart-table tr.selected td:last-child {
+  box-shadow:
+    inset -3px 0 0 #1d4ed8,
+    inset 0 3px 0 #1d4ed8,
+    inset 0 -3px 0 #1d4ed8;
+}
+
+.search-results li.active.no-price {
+  color: var(--muted);
+}
