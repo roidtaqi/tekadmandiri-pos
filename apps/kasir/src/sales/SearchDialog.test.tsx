@@ -36,8 +36,11 @@ describe('cari barang dengan keyboard', () => {
     await user.keyboard('{ArrowDown}{ArrowDown}');
     expect(options[2]).toHaveAttribute('aria-selected', 'true');
     expect(scrolled.at(-1)).toBe(options[2]!.textContent);
-    await user.keyboard('{PageDown}');
-    expect(options[7]).toHaveAttribute('aria-selected', 'true');
-    expect(scrolled.at(-1)).toBe(options[7]!.textContent);
+    // Terus ke bawah sampai baris terakhir: daftar ikut bergulir sampai ujung.
+    for (let i = 0; i < 40; i += 1) await user.keyboard('{ArrowDown}');
+    expect(options[29]).toHaveAttribute('aria-selected', 'true');
+    expect(scrolled.at(-1)).toBe(options[29]!.textContent);
+    await user.keyboard('{ArrowUp}');
+    expect(scrolled.at(-1)).toBe(options[28]!.textContent);
   });
 });

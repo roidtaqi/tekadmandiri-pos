@@ -47,11 +47,6 @@ export function SearchDialog({ index, initialQuery = '', title, onChoose, onClos
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
       setActive((value) => Math.max(0, value - 1));
-    } else if (event.key === 'PageDown' || event.key === 'PageUp') {
-      // Lompat 5 baris sekaligus untuk daftar panjang.
-      event.preventDefault();
-      const step = event.key === 'PageDown' ? 5 : -5;
-      setActive((value) => Math.min(rows.length - 1, Math.max(0, value + step)));
     } else if (event.key === 'Enter') {
       event.preventDefault();
       const row = rows[active];
