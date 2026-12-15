@@ -66,12 +66,13 @@ export function SearchDialog({ index, initialQuery = '', title, onChoose, onClos
       <ul className="search-results" role="listbox" aria-label="Hasil pencarian">
         {rows.map((row, i) => {
           const unit = row.product.units[row.unitIndex]!;
+          const noPrice = unit.tiers.length === 0;
           return (
             <li
               key={`${row.product.id}:${row.unitIndex}`}
               role="option"
               aria-selected={i === active}
-              className={i === active ? 'active' : ''}
+              className={`${i === active ? 'active' : ''} ${noPrice ? 'no-price' : ''}`.trim()}
               onMouseEnter={() => setActive(i)}
               onClick={() => onChoose(row)}
             >

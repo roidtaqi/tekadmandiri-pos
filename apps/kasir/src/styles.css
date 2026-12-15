@@ -529,6 +529,15 @@ kbd {
   background: var(--select);
 }
 
+.search-results li.no-price {
+  color: var(--muted);
+}
+
+.search-results li.no-price .result-price {
+  font-weight: 600;
+  color: #b91c1c;
+}
+
 .result-name {
   flex: 1;
   font-weight: 600;
