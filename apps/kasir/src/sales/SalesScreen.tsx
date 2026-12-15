@@ -160,16 +160,19 @@ export function SalesScreen({
 
   const addToCart = (product: Product, unitIndex: number) => {
     startNewIfFinished();
-    const next = addItem(cart, product, unitIndex);
-    updateCart(next);
     const unit = product.units[unitIndex]!;
+    // Barang tanpa harga tetap bisa dicari, tapi tidak boleh masuk keranjang.
     if (unit.tiers.length === 0) {
       playError();
-      setNotice({ tone: 'error', text: `${product.name} belum punya harga. Panggil admin untuk mengisi harga.` });
-    } else {
-      playOk();
-      setNotice(null);
+      setNotice({
+        tone: 'error',
+        text: `${product.name} (${unit.name}) belum punya harga, jadi tidak bisa dijual. Panggil admin untuk mengisi harga.`,
+      });
+      return;
     }
+    updateCart(addItem(cart, product, unitIndex));
+    playOk();
+    setNotice(null);
   };
 
   const handleScan = () => {

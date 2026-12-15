@@ -1,4 +1,4 @@
-import { hasAnyPrice, type Product } from '@tm/core';
+import type { Product } from '@tm/core';
 import type { Db } from './db';
 
 interface CatalogRow {
@@ -14,7 +14,7 @@ interface CatalogRow {
 /**
  * Katalog untuk aplikasi kasir, dalam bentuk `Product` dari @tm/core.
  * Hanya harga yang sudah berlaku; ajuan harga yang belum disetujui tidak ikut.
- * Barang yang belum punya harga sama sekali tidak dikirim, supaya tidak muncul di kasir.
+ * Barang tanpa harga tetap dikirim: kasir menampilkannya, tapi menolak memasukkannya ke keranjang.
  * Modal dan laba tidak pernah dikirim ke kasir.
  */
 export async function loadCatalog(db: Db): Promise<Product[]> {
@@ -38,7 +38,7 @@ export async function loadCatalog(db: Db): Promise<Product[]> {
     ORDER BY p.name
   `);
 
-  const products: Product[] = rows.map((row) => ({
+  return rows.map((row) => ({
     id: row.id,
     code: row.code,
     name: row.name,
@@ -52,5 +52,4 @@ export async function loadCatalog(db: Db): Promise<Product[]> {
       tiers: unit.tiers.map((tier) => ({ minQty: tier.minQty, price: Number(tier.price) })),
     })),
   }));
-  return products.filter(hasAnyPrice);
 }

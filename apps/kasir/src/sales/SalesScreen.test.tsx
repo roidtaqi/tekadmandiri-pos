@@ -1,4 +1,4 @@
-import { receiptToText } from '@tm/core';
+import { receiptToText, type Product } from '@tm/core';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
@@ -9,13 +9,22 @@ const INDOMIE = '089686010947';
 const INDOMIE_DUS = '189686010944';
 const AQUA = '8886008101053';
 
-function setup() {
+const UNPRICED: Product = {
+  id: 'p-tanpa-harga',
+  code: '8990000000999',
+  name: 'Sabun Tanpa Harga',
+  stock: 0,
+  isActive: true,
+  units: [{ name: 'PCS', contents: 1, tiers: [] }],
+};
+
+function setup(catalog: Product[] = demoProducts) {
   const backend = createDemoBackend();
   const user = userEvent.setup();
   render(
     <SalesScreen
       backend={backend}
-      catalog={demoProducts}
+      catalog={catalog}
       store={demoStore}
       cashier={{ id: 'k1', name: 'Siti' }}
       now={() => new Date(2026, 11, 10, 9, 0)}
@@ -42,6 +51,22 @@ describe('layar penjualan', () => {
     expect(lines).toHaveLength(2);
     expect(within(lines[0]!).getByText('2 PCS')).toBeInTheDocument();
     expect(screen.getByTestId('total')).toHaveTextContent('Rp11.000');
+  });
+
+  it('shows products without a price but keeps them out of the cart', async () => {
+    const { user, scanCode } = setup([...demoProducts, UNPRICED]);
+    await scanCode(UNPRICED.code);
+    expect(screen.getByText(/Sabun Tanpa Harga \(PCS\) belum punya harga/)).toBeInTheDocument();
+    expect(screen.getByText('Keranjang kosong')).toBeInTheDocument();
+
+    // Tetap muncul di pencarian dengan tanda "Belum ada harga", tapi Enter tidak memasukkannya.
+    await scanCode('sabun tanpa');
+    const search = await screen.findByRole('dialog', { name: 'Cari Barang' });
+    const row = within(search).getByRole('option', { name: /Sabun Tanpa Harga/ });
+    expect(row).toHaveTextContent('Belum ada harga');
+    expect(row).toHaveClass('no-price');
+    await user.keyboard('{Enter}');
+    expect(screen.getByText('Keranjang kosong')).toBeInTheDocument();
   });
 
   it('switches to the wholesale price automatically', async () => {
