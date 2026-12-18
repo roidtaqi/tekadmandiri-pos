@@ -76,6 +76,10 @@ const MIGRATIONS: &[&str] = &[r#"
     ALTER TABLE sales ADD COLUMN shift_id TEXT REFERENCES shifts (id);
     -- Bagian tunai dari pembayaran (bukan uang yang diterima), untuk menghitung isi laci.
     ALTER TABLE sales ADD COLUMN cash_total INTEGER NOT NULL DEFAULT 0;
+"#, r#"
+    -- Hash PIN kini ikut dikirim ke server (supaya PC kasir lain bisa memakai
+    -- akun yang sama). Akun yang sudah terkirim dikirim ulang sekali.
+    UPDATE users SET synced_at = NULL;
 "#];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -172,11 +176,19 @@ impl Db {
         self.setting("printer")
     }
 
+    /// Nomor PC kasir ini (dari server saat dipasang lewat kode). PC pertama = 1.
+    pub fn pc_number(&self) -> rusqlite::Result<i64> {
+        Ok(self.setting::<i64>("pc_number")?.max(1))
+    }
+
     /// Menyimpan transaksi dan memberi nomor struk TM-YYYYMMDD-NNNN per hari.
+    /// PC kasir kedua dan seterusnya memakai TM2-, TM3-, dan seterusnya, supaya
+    /// nomor struk tidak pernah sama dengan PC lain.
     /// Idempoten: id yang sama mengembalikan nomor struk yang sudah ada.
     pub fn save_sale(&mut self, sale: &Value, local_day: &str) -> Result<String, String> {
         let id = sale.get("id").and_then(Value::as_str).ok_or("Transaksi tanpa id.")?;
         let created_at = sale.get("createdAt").and_then(Value::as_str).ok_or("Transaksi tanpa waktu.")?;
+        let pc = self.pc_number().map_err(|e| e.to_string())?;
         let tx = self.conn.transaction().map_err(|e| e.to_string())?;
 
         let existing: Option<String> = tx
@@ -190,7 +202,8 @@ impl Db {
         let count: i64 = tx
             .query_row("SELECT COUNT(*) FROM sales WHERE local_day = ?1", [local_day], |row| row.get(0))
             .map_err(|e| e.to_string())?;
-        let number = format!("TM-{local_day}-{:04}", count + 1);
+        let prefix = if pc > 1 { format!("TM{pc}") } else { "TM".to_string() };
+        let number = format!("{prefix}-{local_day}-{:04}", count + 1);
         let shift_id = sale.get("shiftId").and_then(Value::as_str);
         if let Some(shift_id) = shift_id {
             let open: Option<String> = tx
@@ -245,6 +258,10 @@ mod tests {
         assert_eq!(db.save_sale(&sale("a"), "20261210").unwrap(), "TM-20261210-0001");
         assert_eq!(db.save_sale(&sale("c"), "20261211").unwrap(), "TM-20261211-0001");
         assert_eq!(db.pending_sales().unwrap(), 3);
+
+        // PC kasir kedua: awalan TM2 supaya tidak bentrok dengan PC pertama.
+        db.set_setting("pc_number", &2).unwrap();
+        assert_eq!(db.save_sale(&sale("d"), "20261212").unwrap(), "TM2-20261212-0001");
     }
 
     #[test]

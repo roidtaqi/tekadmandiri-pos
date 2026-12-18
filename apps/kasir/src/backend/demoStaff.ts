@@ -11,6 +11,7 @@ type StaffApi = Pick<
   | 'shiftSummary'
   | 'addCashMovement'
   | 'closeShift'
+  | 'mergeUsers'
 >;
 
 interface DemoUser extends StaffUser {
@@ -78,6 +79,18 @@ export function createDemoStaff(sales: SaleRecord[], options: { seedUsers?: bool
   };
 
   return {
+    // Di demo, "hash PIN" dari server berbentuk demo:<PIN>.
+    async mergeUsers(remote) {
+      let changed = 0;
+      for (const r of remote) {
+        const pin = r.pinHash.startsWith('demo:') ? r.pinHash.slice(5) : null;
+        if (!pin || !r.isActive || users.some((u) => u.id === r.id)) continue;
+        if (users.some((u) => u.name.toLowerCase() === r.name.toLowerCase())) continue;
+        users.push({ id: r.id, name: r.name, role: r.role, pin });
+        changed++;
+      }
+      return changed;
+    },
     async staffStatus() {
       return {
         hasAdmin: users.some((u) => u.role === 'ADMIN'),

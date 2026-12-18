@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { createDemoBackend, demoProducts } from './backend/demo';
 
@@ -12,8 +12,9 @@ describe('alur masuk, jualan, dan tutup shift', () => {
     const user = userEvent.setup();
     render(<App backend={backend} />);
 
-    // 1. Buat admin pertama.
+    // 1. Buat admin pertama (PC kasir pertama toko, bukan sambung dengan kode).
     await screen.findByText('Selamat datang');
+    await user.click(screen.getByRole('button', { name: /PC kasir pertama/ }));
     await user.type(screen.getByLabelText('Nama admin'), 'Bu Rina');
     await user.type(screen.getByLabelText('PIN admin'), '9876');
     await user.type(screen.getByLabelText('Ulangi PIN'), '9876{Enter}');
@@ -125,5 +126,32 @@ describe('layar masuk tanpa mouse', () => {
     expect(screen.getByLabelText('Uang di laci')).toHaveFocus();
     await user.keyboard('100000{Enter}');
     expect(await screen.findByLabelText('Scan barcode')).toBeInTheDocument();
+  });
+});
+
+describe('PC kasir baru', () => {
+  it('connects with a 6-digit code and goes straight to the login screen', async () => {
+    const backend = createDemoBackend(demoProducts, { seedUsers: false });
+    const users = [
+      { id: 'a1', name: 'Bu Rina', role: 'ADMIN', pinHash: 'demo:9876', isActive: true, createdAt: '2026-12-10T00:00:00Z' },
+      { id: 'k1', name: 'Siti', role: 'KASIR', pinHash: 'demo:1111', isActive: true, createdAt: '2026-12-10T00:00:00Z' },
+    ];
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      const body = url.endsWith('/api/kasir/pasang') ? { deviceKey: 'kunci', pcNumber: 2, users } : { products: [], users: [] };
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    const user = userEvent.setup();
+    render(<App backend={backend} />);
+    const code = await screen.findByLabelText('Kode sambung');
+    expect(code).toHaveFocus();
+    // Tanpa alamat bawaan, admin mengisi alamat server sekali.
+    await user.type(code, '123456');
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByLabelText('Alamat server')).toHaveFocus();
+    await user.keyboard('https://pos.contoh.id{Enter}');
+    expect(await screen.findByRole('button', { name: /Siti/ })).toBeInTheDocument();
+    expect(await backend.syncSettings()).toEqual({ serverUrl: 'https://pos.contoh.id', deviceKey: 'kunci' });
+    fetchMock.mockRestore();
   });
 });

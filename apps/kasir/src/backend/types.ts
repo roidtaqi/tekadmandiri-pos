@@ -90,6 +90,23 @@ export interface SyncSettings {
   deviceKey: string;
 }
 
+/** Akun kasir/admin dari server, dengan hash PIN (bukan PIN asli). */
+export interface RemoteUser {
+  id: string;
+  name: string;
+  role: Role;
+  pinHash: string;
+  isActive: boolean;
+  createdAt: string;
+}
+
+/** Hasil memasang PC baru dengan kode 6 angka dari web pemilik. */
+export interface Pairing extends SyncSettings {
+  /** Nomor PC kasir ini; dipakai di nomor struk (TM2-..., TM3-...). */
+  pcNumber: number;
+  users: RemoteUser[];
+}
+
 /** Data yang belum terkirim ke server, dalam bentuk yang diterima POST /api/kasir/sync. */
 export interface Outbox {
   users: { id: string }[];
@@ -130,6 +147,10 @@ export interface KasirBackend {
   markSynced(synced: Synced): Promise<number>;
   /** Mengganti salinan barang dengan data dari server. */
   replaceCatalog(products: Product[]): Promise<void>;
+  /** PC baru (belum ada admin): simpan alamat, kunci, nomor PC, dan akun dari server. */
+  applyPairing(pairing: Pairing): Promise<void>;
+  /** Menyalin akun terbaru dari server; mengembalikan banyak akun yang berubah. */
+  mergeUsers(users: RemoteUser[]): Promise<number>;
 
   // Akun dan shift. Semua aturan ditegakkan di sini (Rust), bukan hanya di layar.
   staffStatus(): Promise<StaffStatus>;

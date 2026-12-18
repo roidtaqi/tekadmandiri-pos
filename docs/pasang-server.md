@@ -49,8 +49,24 @@ swap 2 GB, update keamanan otomatis, dan backup database tiap malam jam 23.30 (d
 
 ## 5. Sambungkan PC kasir
 
-Di aplikasi kasir, layar masuk, tekan **Pengaturan Server**. Isi alamat server dan kunci
-perangkat, tekan **Tes Koneksi**, lalu admin mengetik PIN dan **Simpan**.
+**PC kasir baru atau pengganti (cara mudah):**
+
+1. Di HP, buka web pemilik, menu **Lainnya**, tekan **Sambungkan PC Kasir** lalu **Buat kode**.
+   Muncul kode 6 angka, berlaku 10 menit dan sekali pakai.
+2. Pasang aplikasi kasir di PC baru dan buka. Layar pertama meminta kode: ketik kodenya, tekan Enter.
+   Alamat server sudah terisi dari installer.
+3. Selesai. Nama dan PIN semua kasir dan admin ikut terpasang, data barang turun dari server.
+
+Bila mengganti PC lama, buka dulu aplikasi di PC lama sampai tanda di kanan atas menunjukkan
+semua terkirim. Struk PC kedua dan seterusnya bernomor `TM2-...`, `TM3-...` supaya tidak sama
+dengan struk PC lain. Kasir yang ditambah di satu PC ikut muncul di PC lain dalam 5 menit.
+
+Bila alamat server pindah (misalnya ke domain toko), isi variabel `KASIR_SERVER_URL` di GitHub
+(Settings > Secrets and variables > Actions > Variables), lalu buat installer baru.
+
+**Cara manual (PC pertama, atau bila kode tidak bisa dipakai):** di layar masuk, tekan
+**Pengaturan Server**. Isi alamat server dan kunci perangkat, tekan **Tes Koneksi**, lalu admin
+mengetik PIN dan **Simpan**.
 
 Tanda di kanan atas layar jualan:
 

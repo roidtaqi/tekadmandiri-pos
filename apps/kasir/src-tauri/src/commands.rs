@@ -158,7 +158,7 @@ pub fn close_shift(
 
 // ---- Kirim ke server (sync.rs) ----
 
-use crate::sync::{Outbox, Synced, SyncSettings};
+use crate::sync::{Outbox, Pairing, RemoteUser, Synced, SyncSettings};
 
 #[tauri::command]
 pub fn sync_settings(state: State<'_, AppState>) -> Result<SyncSettings, String> {
@@ -196,4 +196,16 @@ pub fn replace_catalog(state: State<'_, AppState>, products: Vec<Value>) -> Resu
         return Ok(());
     }
     state.db.lock().map_err(err)?.replace_catalog(&products, &chrono::Local::now().to_rfc3339()).map_err(err)
+}
+
+/// PC baru: simpan alamat, kunci, nomor PC, dan akun dari server (kode 6 angka).
+#[tauri::command]
+pub fn apply_pairing(state: State<'_, AppState>, pairing: Pairing) -> Result<(), String> {
+    state.db.lock().map_err(err)?.apply_pairing(&pairing)
+}
+
+/// Menyalin akun kasir/admin terbaru dari server. Mengembalikan banyak akun yang berubah.
+#[tauri::command]
+pub fn merge_users(state: State<'_, AppState>, users: Vec<RemoteUser>) -> Result<usize, String> {
+    state.db.lock().map_err(err)?.merge_users(&users)
 }
