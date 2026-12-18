@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { api, type WebUser } from '../api';
-import { AdminAccountsCard } from './AdminAccounts';
 
 /**
  * Kode 6 angka untuk memasang aplikasi kasir di PC baru. Diketik di PC baru
@@ -67,7 +66,17 @@ export function MorePage({ user, onSignOut }: { user: WebUser; onSignOut: () => 
         <strong>{user.name}</strong>
       </section>
       <PairKasirCard />
-      {user.role === 'PEMILIK' && <AdminAccountsCard onExpired={onSignOut} />}
+      {user.role === 'PEMILIK' && (
+        <a href="#admin" className="card link-card">
+          <span className="link-card-text">
+            <strong>Akun Admin</strong>
+            <span className="muted small">Tambah, atur, atau hapus admin</span>
+          </span>
+          <span className="chevron" aria-hidden="true">
+            ›
+          </span>
+        </a>
+      )}
       <section className="card">
         <strong>Pasang di layar utama HP</strong>
         <p className="muted">

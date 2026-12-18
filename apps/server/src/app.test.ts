@@ -655,4 +655,46 @@ describe.skipIf(!url)('server API', () => {
       payload: { items: [{ productId, unitId: randomUUID(), qty: 1 }] } });
     expect(bad.statusCode).toBe(400);
   });
+
+  it('lets the owner delete an admin everywhere while keeping the history', async () => {
+    await upsertOwner(db, 'Pak Owner', 'hapus@toko.id', 'rahasia123');
+    const login = async (email: string) =>
+      (await app.inject({ method: 'POST', url: '/web-api/masuk', payload: { email, password: 'rahasia123' } })).json().token;
+    const owner = { authorization: `Bearer ${await login('hapus@toko.id')}` };
+    const first = randomUUID();
+    const second = randomUUID();
+    await db.query(
+      `INSERT INTO users (id, name, role, pin_hash) VALUES ($1, 'Bu Sari', 'ADMIN', 'h1'), ($2, 'Pak Budi', 'ADMIN', 'h2')`,
+      [first, second],
+    );
+    await app.inject({ method: 'POST', url: '/web-api/akun-admin', headers: owner, payload: { userId: first, email: 'sari@toko.id', password: 'rahasia123' } });
+    const sari = { authorization: `Bearer ${await login('sari@toko.id')}` };
+    const listed = await app.inject({ method: 'GET', url: '/web-api/akun-admin', headers: owner });
+    expect(listed.json().admins.find((a: { id: string }) => a.id === first)).toMatchObject({ email: 'sari@toko.id', pendingRequests: 0 });
+    expect(listed.json().admins.find((a: { id: string }) => a.id === first).lastLogin).toBeTruthy();
+
+    expect((await app.inject({ method: 'POST', url: `/web-api/akun-admin/${second}/hapus`, headers: sari })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: `/web-api/akun-admin/${first}/hapus`, headers: owner })).json()).toEqual({ ok: true });
+    expect((await app.inject({ method: 'GET', url: '/web-api/saya', headers: sari })).statusCode).toBe(401);
+    const after = await app.inject({ method: 'GET', url: '/web-api/akun-admin', headers: owner });
+    expect(after.json().admins.map((a: { name: string }) => a.name)).toEqual(['Pak Budi']);
+
+    // PC kasir menerima bahwa admin ini tidak aktif lagi; kiriman lama dari kasir tidak menghidupkannya.
+    const users = await app.inject({ method: 'GET', url: '/api/kasir/pengguna', headers: auth });
+    expect(users.json().users.find((u: { id: string }) => u.id === first).isActive).toBe(false);
+    const resent = await app.inject({
+      method: 'POST',
+      url: '/api/kasir/sync',
+      headers: auth,
+      payload: { users: [{ id: first, name: 'Bu Sari', role: 'ADMIN', isActive: true, createdAt: '2026-12-10T01:00:00.000Z' }] },
+    });
+    expect(resent.json().users).toEqual([first]);
+    const still = await db.query(`SELECT is_active FROM users WHERE id = $1`, [first]);
+    expect(still.rows[0].is_active).toBe(false);
+
+    // Admin kasir terakhir tidak boleh dihapus.
+    const last = await app.inject({ method: 'POST', url: `/web-api/akun-admin/${second}/hapus`, headers: owner });
+    expect(last.statusCode).toBe(409);
+    expect((await app.inject({ method: 'POST', url: `/web-api/akun-admin/${first}/hapus`, headers: owner })).statusCode).toBe(404);
+  });
 });

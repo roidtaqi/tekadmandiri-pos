@@ -89,7 +89,7 @@ export async function receiveFromKasir(db: Db, body: z.infer<typeof kasirSyncBod
       `INSERT INTO users (id, name, role, is_active, created_at, pin_hash, synced_at)
        VALUES ($1, $2, $3, $4, $5, $6, now())
        ON CONFLICT (id) DO UPDATE SET name = excluded.name, role = excluded.role,
-         is_active = excluded.is_active, pin_hash = COALESCE(excluded.pin_hash, users.pin_hash), synced_at = now()`,
+         is_active = excluded.is_active AND users.deleted_at IS NULL, pin_hash = COALESCE(excluded.pin_hash, users.pin_hash), synced_at = now()`,
       [u.id, u.name, u.role, u.isActive, u.createdAt, u.pinHash ?? null],
     );
     result.users.push(u.id);

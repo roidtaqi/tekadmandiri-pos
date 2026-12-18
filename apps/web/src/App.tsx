@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, getToken, setToken, type WebUser } from './api';
+import { AdminPage } from './pages/AdminPage';
 import { ApprovalsPage } from './pages/ApprovalsPage';
 import { LoginPage } from './pages/LoginPage';
 import { MorePage } from './pages/MorePage';
@@ -10,6 +11,9 @@ import { StockPage } from './pages/StockPage';
 import { SummaryPage } from './pages/SummaryPage';
 
 type Tab = 'ringkasan' | 'penjualan' | 'barang' | 'stok' | 'persetujuan' | 'shift' | 'lainnya';
+/** Halaman tanpa tombol menu sendiri; tombol menu induknya yang menyala. */
+type Page = Tab | 'admin';
+const PARENT: Record<'admin', Tab> = { admin: 'lainnya' };
 
 // short: label di menu bawah HP yang sempit (7 menu); label lengkap di laptop.
 const TABS: { id: Tab; label: string; short?: string; icon: string }[] = [
@@ -22,8 +26,9 @@ const TABS: { id: Tab; label: string; short?: string; icon: string }[] = [
   { id: 'lainnya', label: 'Lainnya', icon: 'M5 12h.5M12 12h.5M19 12h.5' },
 ];
 
-function tabFromHash(): Tab {
+function tabFromHash(): Page {
   const id = location.hash.slice(1);
+  if (id === 'admin') return 'admin';
   return TABS.some((t) => t.id === id) ? (id as Tab) : 'ringkasan';
 }
 
@@ -31,7 +36,8 @@ function tabFromHash(): Tab {
 export function App() {
   const [user, setUser] = useState<WebUser | null>(null);
   const [checking, setChecking] = useState(() => !!getToken());
-  const [tab, setTab] = useState<Tab>(tabFromHash);
+  const [tab, setTab] = useState<Page>(tabFromHash);
+  const activeTab: Tab = tab === 'admin' ? PARENT[tab] : tab;
   // Jumlah harga yang menunggu persetujuan, tampil sebagai angka merah di menu.
   const [pending, setPending] = useState(0);
 
@@ -92,7 +98,7 @@ export function App() {
       <nav className="tabs" aria-label="Menu">
         <div className="tabs-brand">Tekad Mandiri</div>
         {TABS.map((t) => (
-          <a key={t.id} href={`#${t.id}`} className={`tab ${tab === t.id ? 'active' : ''}`} aria-current={tab === t.id}>
+          <a key={t.id} href={`#${t.id}`} className={`tab ${activeTab === t.id ? 'active' : ''}`} aria-current={activeTab === t.id}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d={t.icon} />
             </svg>
@@ -114,6 +120,7 @@ export function App() {
         {tab === 'stok' && <StockPage onExpired={onExpired} />}
         {tab === 'shift' && <ShiftPage onExpired={onExpired} />}
         {tab === 'lainnya' && <MorePage user={user} onSignOut={signOut} />}
+        {tab === 'admin' && (user.role === 'PEMILIK' ? <AdminPage onExpired={onExpired} /> : <MorePage user={user} onSignOut={signOut} />)}
       </main>
     </div>
   );
