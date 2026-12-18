@@ -1,6 +1,13 @@
 import type { Product } from '@tm/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { KasirBackend, Synced, SyncSettings } from './backend';
+import type { KasirBackend, Pairing, RemoteUser, Synced, SyncSettings } from './backend';
+
+/**
+ * Alamat server bawaan, ditanam saat installer dibuat (lihat
+ * .github/workflows/release-kasir.yml). Kosong saat dijalankan tanpa itu;
+ * admin lalu mengetiknya sendiri.
+ */
+export const DEFAULT_SERVER_URL: string = (import.meta.env.VITE_SERVER_URL ?? '').trim().replace(/\/+$/, '');
 
 /** Keadaan kiriman ke server, ditampilkan di bilah atas layar jualan. */
 export type SyncState =
@@ -91,6 +98,58 @@ export async function pullCatalog(backend: KasirBackend, fetchFn: Fetch = fetch)
   }
 }
 
+/**
+ * Menyalin akun kasir/admin terbaru dari server (dibuat di PC kasir lain).
+ * Mengembalikan banyak akun yang berubah; 0 bila tidak bisa atau tidak ada.
+ */
+export async function pullUsers(backend: KasirBackend, fetchFn: Fetch = fetch): Promise<number> {
+  const settings = await backend.syncSettings();
+  if (!settings.serverUrl) return 0;
+  try {
+    const response = await call(fetchFn, `${settings.serverUrl}/api/kasir/pengguna`, { headers: authHeaders(settings) });
+    if (!response.ok) return 0;
+    const { users } = (await response.json()) as { users: RemoteUser[] };
+    if (!Array.isArray(users) || users.length === 0) return 0;
+    return await backend.mergeUsers(users);
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Memasang PC baru: menukar kode 6 angka dari web pemilik dengan kunci
+ * perangkat dan daftar akun, lalu menyimpannya. Mengembalikan pesan bila gagal.
+ */
+export async function pairWithCode(
+  backend: KasirBackend,
+  serverUrl: string,
+  code: string,
+  fetchFn: Fetch = fetch,
+): Promise<string | null> {
+  const url = serverUrl.trim().replace(/\/+$/, '');
+  if (!/^https?:\/\//.test(url)) return 'Alamat server harus diawali https://';
+  if (!/^\d{6}$/.test(code)) return 'Kode harus 6 angka.';
+  let response: Response;
+  try {
+    response = await call(fetchFn, `${url}/api/kasir/pasang`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+    });
+  } catch {
+    return 'Server tidak bisa dihubungi. Periksa internet toko dan alamat server.';
+  }
+  if (response.status === 401) return 'Kode salah atau sudah tidak berlaku. Minta kode baru di web pemilik.';
+  if (!response.ok) return httpError(response.status);
+  const body = (await response.json()) as Omit<Pairing, 'serverUrl'>;
+  try {
+    await backend.applyPairing({ ...body, serverUrl: url });
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  return null;
+}
+
 /** Mencoba alamat dan kunci sebelum disimpan. Mengembalikan pesan untuk admin. */
 export async function testConnection(settings: SyncSettings, fetchFn: Fetch = fetch): Promise<string | null> {
   const url = settings.serverUrl.trim().replace(/\/+$/, '');
@@ -109,14 +168,20 @@ const CATALOG_EVERY_MS = 5 * 60_000;
 
 /**
  * Kirim otomatis di latar belakang: tiap 20 detik dan segera setelah ada
- * transaksi baru. Daftar barang diambil saat mulai dan tiap 5 menit.
+ * transaksi baru. Daftar barang dan akun kasir diambil saat mulai dan tiap 5 menit.
  */
-export function useSync(backend: KasirBackend, onCatalog: (products: Product[]) => void) {
+export function useSync(
+  backend: KasirBackend,
+  onCatalog: (products: Product[]) => void,
+  onUsersChanged: () => void = () => {},
+) {
   const [state, setState] = useState<SyncState>({ kind: 'off', pending: 0 });
   const running = useRef(false);
   const again = useRef(false);
   const onCatalogRef = useRef(onCatalog);
   onCatalogRef.current = onCatalog;
+  const onUsersRef = useRef(onUsersChanged);
+  onUsersRef.current = onUsersChanged;
 
   const push = useCallback(async () => {
     if (running.current) {
@@ -139,6 +204,7 @@ export function useSync(backend: KasirBackend, onCatalog: (products: Product[]) 
   const refreshCatalog = useCallback(async () => {
     const products = await pullCatalog(backend);
     if (products) onCatalogRef.current(products);
+    if ((await pullUsers(backend)) > 0) onUsersRef.current();
   }, [backend]);
 
   useEffect(() => {

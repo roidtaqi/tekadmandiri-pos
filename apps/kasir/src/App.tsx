@@ -24,11 +24,15 @@ export function App({ backend: injected }: { backend?: KasirBackend }) {
   const [closing, setClosing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const sync = useSync(backend, (catalog) => setLoaded((prev) => (prev ? { ...prev, catalog } : prev)));
-
   const refreshStatus = useCallback(() => {
     backend.staffStatus().then(setStatus, (err: unknown) => setError(String(err)));
   }, [backend]);
+
+  const sync = useSync(
+    backend,
+    (catalog) => setLoaded((prev) => (prev ? { ...prev, catalog } : prev)),
+    refreshStatus,
+  );
 
   useEffect(() => {
     Promise.all([backend.loadCatalog(), backend.getStore(), backend.staffStatus()])
@@ -58,7 +62,16 @@ export function App({ backend: injected }: { backend?: KasirBackend }) {
 
   let screen;
   if (!status.hasAdmin) {
-    screen = <SetupAdminScreen backend={backend} onDone={refreshStatus} />;
+    screen = (
+      <SetupAdminScreen
+        backend={backend}
+        onDone={refreshStatus}
+        onPaired={() => {
+          refreshStatus();
+          sync.restart();
+        }}
+      />
+    );
   } else if (!shift) {
     screen = (
       <LoginScreen

@@ -8,6 +8,7 @@ import { LoginGuard, login, logout, sessionUser, type WebUser } from './auth';
 import { loadCatalog } from './catalog';
 import type { Db } from './db';
 import { kasirSyncBody, receiveFromKasir } from './kasirSync';
+import { createPairingCode, kasirUsers, pairBody, pairWithCode } from './pairing';
 import {
   draftSchema,
   getProduct,
@@ -33,6 +34,7 @@ declare module 'fastify' {
   }
 }
 
+const PAIR_URL = '/api/kasir/pasang';
 const DEFAULT_WEB_DIR = fileURLToPath(new URL('../../web/dist/', import.meta.url));
 const loginBody = z.object({ email: z.string().max(200), password: z.string().max(200) });
 const periodQuery = z.object({ period: z.enum(['hari', '7hari', 'bulan']).default('hari') });
@@ -63,6 +65,8 @@ export function buildApp(db: Db, options: AppOptions = {}): FastifyInstance {
       return;
     }
     if (!request.url.startsWith('/api/')) return;
+    // Memasang PC baru memakai kode sambung, bukan kunci perangkat.
+    if (request.url === PAIR_URL) return;
     if (!deviceKey) return reply.code(503).send({ error: 'Server belum diatur: KASIR_DEVICE_KEY kosong.' });
     const given = (request.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
     if (!sameKey(given, deviceKey)) return reply.code(401).send({ error: 'Kunci perangkat salah.' });
@@ -82,6 +86,21 @@ export function buildApp(db: Db, options: AppOptions = {}): FastifyInstance {
     const result = await receiveFromKasir(db, body.data);
     if (result.rejected.length > 0) request.log.warn({ rejected: result.rejected }, 'sebagian kiriman kasir ditolak');
     return result;
+  });
+
+  /** Daftar akun kasir/admin (dengan hash PIN) supaya semua PC kasir punya akun yang sama. */
+  app.get('/api/kasir/pengguna', async () => ({ users: await kasirUsers(db) }));
+
+  /** PC kasir baru menukar kode 6 angka dari web pemilik dengan kunci perangkat. */
+  app.post(PAIR_URL, async (request, reply) => {
+    if (!deviceKey) return reply.code(503).send({ error: 'Server belum diatur: KASIR_DEVICE_KEY kosong.' });
+    const body = pairBody.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'Kode harus 6 angka.' });
+    const paired = await pairWithCode(db, body.data.code, deviceKey);
+    if (!paired) {
+      return reply.code(401).send({ error: 'Kode salah atau sudah tidak berlaku. Minta kode baru di web pemilik.' });
+    }
+    return paired;
   });
 
   /** Sinkronisasi antrean transaksi saja (versi awal). Setiap transaksi dinilai sendiri. */
@@ -120,6 +139,9 @@ export function buildApp(db: Db, options: AppOptions = {}): FastifyInstance {
   });
 
   app.get('/web-api/saya', async (request) => request.webUser);
+
+  /** Kode 6 angka untuk memasang PC kasir baru. Berlaku 10 menit. */
+  app.post('/web-api/pc-kasir/kode', async (request) => createPairingCode(db, request.webUser!.id));
 
   app.get('/web-api/ringkasan', async (request, reply) => {
     const query = periodQuery.safeParse(request.query);

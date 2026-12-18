@@ -16,6 +16,12 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      # Alamat server ditanam di installer, supaya PC baru cukup mengetik kode
+      # 6 angka dari web pemilik. Bila alamat pindah (misalnya ke domain toko),
+      # isi variabel KASIR_SERVER_URL di Settings > Secrets and variables >
+      # Actions > Variables. Kunci perangkat TIDAK ditanam (repo ini publik).
+      VITE_SERVER_URL: ${{ vars.KASIR_SERVER_URL || 'https://202-155-14-129.sslip.io' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -46,7 +52,7 @@ jobs:
           releaseBody: |
             Installer aplikasi kasir untuk Windows 10/11.
             Unduh file yang namanya berakhiran setup.exe di bawah, lalu jalankan.
-            Versi coba: berisi barang contoh, belum tersambung ke server, printer belum diatur.
+            Di PC baru: buka web pemilik > Lainnya > Sambungkan PC Kasir, lalu ketik kodenya di layar pertama aplikasi.
           prerelease: true
           releaseDraft: false
 

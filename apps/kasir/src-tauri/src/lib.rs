@@ -38,6 +38,8 @@ pub fn run() {
             commands::sync_outbox,
             commands::mark_synced,
             commands::replace_catalog,
+            commands::apply_pairing,
+            commands::merge_users,
         ])
         .run(tauri::generate_context!())
         .expect("aplikasi kasir gagal dijalankan");

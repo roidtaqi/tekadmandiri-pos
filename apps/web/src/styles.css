@@ -789,3 +789,12 @@ details summary {
     grid-column: span 2;
   }
 }
+
+/* Kode sambung PC kasir: besar dan mudah dibaca dari HP. */
+.pair-code {
+  font-size: 40px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}

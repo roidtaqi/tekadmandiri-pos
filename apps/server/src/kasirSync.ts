@@ -11,6 +11,8 @@ const userSchema = z.object({
   role: z.enum(['KASIR', 'ADMIN']),
   isActive: z.boolean(),
   createdAt: time,
+  /** Hash Argon2 PIN (bukan PIN asli), supaya PC kasir lain bisa memakai akun yang sama. */
+  pinHash: z.string().startsWith('$argon2').max(200).optional(),
 });
 
 const shiftSchema = z.object({
@@ -84,10 +86,11 @@ export async function receiveFromKasir(db: Db, body: z.infer<typeof kasirSyncBod
     }
     const u = parsed.data;
     await db.query(
-      `INSERT INTO users (id, name, role, is_active, created_at, synced_at) VALUES ($1, $2, $3, $4, $5, now())
+      `INSERT INTO users (id, name, role, is_active, created_at, pin_hash, synced_at)
+       VALUES ($1, $2, $3, $4, $5, $6, now())
        ON CONFLICT (id) DO UPDATE SET name = excluded.name, role = excluded.role,
-         is_active = excluded.is_active, synced_at = now()`,
-      [u.id, u.name, u.role, u.isActive, u.createdAt],
+         is_active = excluded.is_active, pin_hash = COALESCE(excluded.pin_hash, users.pin_hash), synced_at = now()`,
+      [u.id, u.name, u.role, u.isActive, u.createdAt, u.pinHash ?? null],
     );
     result.users.push(u.id);
   }

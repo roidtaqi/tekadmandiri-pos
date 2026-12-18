@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::db::Db;
-use crate::staff::Result;
+use crate::staff::{Result, Role};
 
 /// Banyak transaksi per kiriman, supaya satu kiriman tidak terlalu besar.
 pub const SALES_PER_BATCH: i64 = 200;
@@ -18,6 +18,28 @@ pub const SALES_PER_BATCH: i64 = 200;
 pub struct SyncSettings {
     pub server_url: String,
     pub device_key: String,
+}
+
+/// Akun dari server (dibuat di PC kasir lain), lengkap dengan hash PIN.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteUser {
+    pub id: String,
+    pub name: String,
+    pub role: Role,
+    pub pin_hash: String,
+    pub is_active: bool,
+    pub created_at: String,
+}
+
+/// Balasan server saat PC baru dipasang dengan kode 6 angka.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pairing {
+    pub server_url: String,
+    pub device_key: String,
+    pub pc_number: i64,
+    pub users: Vec<RemoteUser>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -90,12 +112,67 @@ impl Db {
         self.set_setting("sync", &clean).map_err(db_err)
     }
 
+    /// PC baru (belum ada admin) dipasang dengan data dari server: alamat,
+    /// kunci perangkat, nomor PC, dan semua akun kasir/admin beserta PIN-nya.
+    pub fn apply_pairing(&mut self, pairing: &Pairing) -> Result<()> {
+        if self.has_admin()? {
+            return Err("PC ini sudah dipakai. Ubah lewat Pengaturan Server dengan PIN admin.".into());
+        }
+        if !pairing.users.iter().any(|u| u.is_active && u.role == Role::Admin) {
+            return Err("Server belum punya akun admin dari PC kasir lama. Buka PC lama dan tunggu sampai semua data terkirim.".into());
+        }
+        let url = pairing.server_url.trim().trim_end_matches('/');
+        if !(url.starts_with("https://") || url.starts_with("http://")) {
+            return Err("Alamat server harus diawali https://".into());
+        }
+        if pairing.device_key.trim().is_empty() || pairing.pc_number < 2 {
+            return Err("Balasan server tidak lengkap. Coba lagi.".into());
+        }
+        let settings = SyncSettings { server_url: url.to_string(), device_key: pairing.device_key.trim().to_string() };
+        self.set_setting("sync", &settings).map_err(db_err)?;
+        self.set_setting("pc_number", &pairing.pc_number).map_err(db_err)?;
+        self.merge_users(&pairing.users)?;
+        Ok(())
+    }
+
+    /// Menyalin akun dari server. Akun baru ditambah, akun yang sudah ada
+    /// diperbarui (nama, peran, PIN, aktif). Akun yang namanya bentrok dengan
+    /// akun lain di PC ini dilewati. Mengembalikan banyak akun yang berubah.
+    pub fn merge_users(&mut self, users: &[RemoteUser]) -> Result<usize> {
+        let tx = self.conn.transaction().map_err(db_err)?;
+        let mut changed = 0;
+        for user in users {
+            if !user.pin_hash.starts_with("$argon2") || user.name.trim().is_empty() {
+                continue;
+            }
+            let role = if user.role == Role::Admin { "ADMIN" } else { "KASIR" };
+            let result = tx.execute(
+                "INSERT INTO users (id, name, role, pin_hash, is_active, created_at, synced_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
+                 ON CONFLICT (id) DO UPDATE SET name = excluded.name, role = excluded.role,
+                    pin_hash = excluded.pin_hash, is_active = excluded.is_active
+                 WHERE users.name IS NOT excluded.name OR users.role IS NOT excluded.role
+                    OR users.pin_hash IS NOT excluded.pin_hash OR users.is_active IS NOT excluded.is_active",
+                params![user.id, user.name.trim(), role, user.pin_hash, user.is_active, user.created_at],
+            );
+            match result {
+                Ok(n) => changed += n,
+                Err(rusqlite::Error::SqliteFailure(f, _)) if f.code == rusqlite::ErrorCode::ConstraintViolation => {}
+                Err(e) => return Err(db_err(e)),
+            }
+        }
+        tx.commit().map_err(db_err)?;
+        Ok(changed)
+    }
+
     /// Semua data yang belum terkirim, urut sesuai kebutuhan server:
     /// akun, shift, kas masuk/keluar, lalu transaksi.
     pub fn outbox(&self) -> Result<Outbox> {
         let conn = &self.conn;
         let mut users = conn
-            .prepare("SELECT id, name, role, is_active, created_at FROM users WHERE synced_at IS NULL ORDER BY created_at")
+            .prepare(
+                "SELECT id, name, role, is_active, created_at, pin_hash FROM users WHERE synced_at IS NULL ORDER BY created_at",
+            )
             .map_err(db_err)?;
         let users = users
             .query_map([], |row| {
@@ -105,6 +182,7 @@ impl Db {
                     "role": row.get::<_, String>(2)?,
                     "isActive": row.get::<_, i64>(3)? == 1,
                     "createdAt": row.get::<_, String>(4)?,
+                    "pinHash": row.get::<_, String>(5)?,
                 }))
             })
             .map_err(db_err)?
@@ -257,5 +335,64 @@ mod tests {
             db.sync_settings().unwrap(),
             SyncSettings { server_url: "https://pos.example.com".into(), device_key: "abc".into() }
         );
+    }
+
+    fn remote_users(db: &Db) -> Vec<RemoteUser> {
+        let mut stmt = db.conn.prepare("SELECT id, name, role, pin_hash, created_at FROM users").unwrap();
+        stmt.query_map([], |r| {
+            Ok(RemoteUser {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                role: if r.get::<_, String>(2)? == "ADMIN" { Role::Admin } else { Role::Kasir },
+                pin_hash: r.get(3)?,
+                is_active: true,
+                created_at: r.get(4)?,
+            })
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap()
+    }
+
+    #[test]
+    fn new_pc_pairs_and_keeps_the_same_accounts_and_pins() {
+        // PC lama: admin dan kasir, hash PIN ikut terkirim ke server.
+        let old = Db::in_memory().unwrap();
+        let admin = old.create_first_admin("Bu Admin", "123456").unwrap();
+        old.add_user(&admin.id, "123456", "Siti", "1111", Role::Kasir).unwrap();
+        let out = old.outbox().unwrap();
+        assert!(out.users.iter().all(|u| u["pinHash"].as_str().unwrap().starts_with("$argon2")));
+        let users = remote_users(&old);
+
+        let mut new = Db::in_memory().unwrap();
+        let pairing = Pairing {
+            server_url: "https://pos.example.com/".into(),
+            device_key: "kunci".into(),
+            pc_number: 2,
+            users: users.clone(),
+        };
+        // Server tanpa admin: ditolak, PC tetap kosong.
+        let no_admin = Pairing { users: users.iter().filter(|u| u.role == Role::Kasir).cloned().collect(), ..pairing.clone() };
+        assert!(new.apply_pairing(&no_admin).unwrap_err().contains("admin"));
+        assert!(!new.has_admin().unwrap());
+
+        new.apply_pairing(&pairing).unwrap();
+        assert_eq!(new.sync_settings().unwrap().server_url, "https://pos.example.com");
+        assert_eq!(new.pc_number().unwrap(), 2);
+        assert_eq!(new.list_users().unwrap(), old.list_users().unwrap());
+        let siti = new.list_users().unwrap().into_iter().find(|u| u.name == "Siti").unwrap();
+        assert!(new.verify_pin(&siti.id, "1111").is_ok());
+        // Akun dari server sudah ada di server: tidak perlu dikirim ulang.
+        assert_eq!(new.pending_count().unwrap(), 0);
+        // Sekali saja: PC yang sudah punya admin tidak bisa dipasang ulang lewat kode.
+        assert!(new.apply_pairing(&pairing).is_err());
+
+        // Kasir baru dari PC lain ikut turun; nama bentrok dilewati.
+        let budi = old.add_user(&admin.id, "123456", "Budi", "2222", Role::Kasir).unwrap();
+        let mut more = remote_users(&old);
+        more.push(RemoteUser { id: "lain".into(), name: "siti".into(), ..more[0].clone() });
+        assert_eq!(new.merge_users(&more).unwrap(), 1);
+        assert!(new.verify_pin(&budi.id, "2222").is_ok());
+        assert_eq!(new.merge_users(&more).unwrap(), 0);
     }
 }

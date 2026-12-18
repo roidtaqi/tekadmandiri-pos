@@ -87,6 +87,7 @@ export function createDemoBackend(
   const synced = new Set<string>();
   let settings: SyncSettings = { serverUrl: '', deviceKey: '' };
   const printed: { lines: ReceiptLine[]; openDrawer: boolean }[] = [];
+  const staff = createDemoStaff(sales, options);
   return {
     kind: 'demo',
     usesSampleData: () => true,
@@ -120,6 +121,16 @@ export function createDemoBackend(
     async replaceCatalog(next) {
       products = next;
     },
-    ...createDemoStaff(sales, options),
+    async applyPairing(pairing) {
+      if ((await staff.staffStatus()).hasAdmin) {
+        throw new Error('PC ini sudah dipakai. Ubah lewat Pengaturan Server dengan PIN admin.');
+      }
+      if (!pairing.users.some((u) => u.isActive && u.role === 'ADMIN')) {
+        throw new Error('Server belum punya akun admin dari PC kasir lama. Buka PC lama dan tunggu sampai semua data terkirim.');
+      }
+      settings = { serverUrl: pairing.serverUrl.replace(/\/+$/, ''), deviceKey: pairing.deviceKey };
+      await staff.mergeUsers(pairing.users);
+    },
+    ...staff,
   };
 }

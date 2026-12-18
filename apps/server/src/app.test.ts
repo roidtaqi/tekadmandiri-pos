@@ -31,7 +31,7 @@ describe.skipIf(!url)('server API', () => {
   });
 
   beforeEach(async () => {
-    await db.query('TRUNCATE web_sessions, sales, cash_movements, shifts, users, stock_movements, price_tiers, product_units, products, categories CASCADE');
+    await db.query('TRUNCATE kasir_pairing_codes, kasir_pcs, web_sessions, sales, cash_movements, shifts, users, stock_movements, price_tiers, product_units, products, categories CASCADE');
     const category = await db.query<{ id: string }>(`INSERT INTO categories (name) VALUES ('Mi Instan') RETURNING id`);
     const product = await db.query<{ id: string }>(
       `INSERT INTO products (code, name, category_id, stock, avg_cost) VALUES ('089686010947', 'Indomie Goreng 85g', $1, 480, 2900) RETURNING id`,
@@ -246,6 +246,51 @@ describe.skipIf(!url)('server API', () => {
     await app.inject({ method: 'POST', url: '/web-api/keluar', headers: web });
     const after = await app.inject({ method: 'GET', url: '/web-api/saya', headers: web });
     expect(after.statusCode).toBe(401);
+  });
+
+  it('pairs a new kasir PC with a 6-digit code from the owner web', async () => {
+    await upsertOwner(db, 'Pak Owner', 'pasang@toko.id', 'rahasia123');
+    const login = await app.inject({ method: 'POST', url: '/web-api/masuk', payload: { email: 'pasang@toko.id', password: 'rahasia123' } });
+    const web = { authorization: `Bearer ${login.json().token}` };
+    const pinHash = '$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA';
+    const kasirId = randomUUID();
+    await app.inject({
+      method: 'POST', url: '/api/kasir/sync', headers: auth,
+      payload: { users: [{ id: kasirId, name: 'Siti', role: 'KASIR', isActive: true, createdAt: '2026-12-11T00:00:00+08:00', pinHash }] },
+    });
+    // Kiriman lama tanpa hash PIN tidak menghapus hash yang sudah ada.
+    await app.inject({
+      method: 'POST', url: '/api/kasir/sync', headers: auth,
+      payload: { users: [{ id: kasirId, name: 'Siti', role: 'KASIR', isActive: true, createdAt: '2026-12-11T00:00:00+08:00' }] },
+    });
+
+    expect((await app.inject({ method: 'POST', url: '/web-api/pc-kasir/kode' })).statusCode).toBe(401);
+    const made = await app.inject({ method: 'POST', url: '/web-api/pc-kasir/kode', headers: web });
+    const { code, expiresAt } = made.json();
+    expect(code).toMatch(/^\d{6}$/);
+    expect(new Date(expiresAt).getTime()).toBeGreaterThan(Date.now());
+
+    const wrongCode = code === '000000' ? '000001' : '000000';
+    const wrong = await app.inject({ method: 'POST', url: '/api/kasir/pasang', payload: { code: wrongCode } });
+    expect(wrong.statusCode).toBe(401);
+
+    const ok = await app.inject({ method: 'POST', url: '/api/kasir/pasang', payload: { code } });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toMatchObject({ deviceKey: KEY, pcNumber: 2, users: [{ id: kasirId, name: 'Siti', role: 'KASIR', pinHash }] });
+    // Sekali pakai.
+    expect((await app.inject({ method: 'POST', url: '/api/kasir/pasang', payload: { code } })).statusCode).toBe(401);
+
+    // PC berikutnya dapat nomor 3. Lima tebakan salah membuat kode hangus.
+    const second = (await app.inject({ method: 'POST', url: '/web-api/pc-kasir/kode', headers: web })).json().code;
+    const other = second === '000000' ? '000001' : '000000';
+    for (let i = 0; i < 5; i++) await app.inject({ method: 'POST', url: '/api/kasir/pasang', payload: { code: other } });
+    expect((await app.inject({ method: 'POST', url: '/api/kasir/pasang', payload: { code: second } })).statusCode).toBe(401);
+    const third = (await app.inject({ method: 'POST', url: '/web-api/pc-kasir/kode', headers: web })).json().code;
+    expect((await app.inject({ method: 'POST', url: '/api/kasir/pasang', payload: { code: third } })).json().pcNumber).toBe(3);
+
+    const users = await app.inject({ method: 'GET', url: '/api/kasir/pengguna', headers: auth });
+    expect(users.json().users).toEqual([expect.objectContaining({ id: kasirId, pinHash })]);
+    expect((await app.inject({ method: 'GET', url: '/api/kasir/pengguna' })).statusCode).toBe(401);
   });
 
   it('locks an email after 5 wrong passwords', async () => {

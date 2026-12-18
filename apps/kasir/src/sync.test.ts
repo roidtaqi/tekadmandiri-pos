@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createDemoBackend, demoProducts } from './backend/demo';
 import type { SaleRecord } from './backend';
-import { pullCatalog, pushOnce, testConnection } from './sync';
+import { pairWithCode, pullCatalog, pullUsers, pushOnce, testConnection } from './sync';
 
 function sale(id: string): SaleRecord {
   return {
@@ -90,5 +90,31 @@ describe('kirim ke server', () => {
     expect(await testConnection({ serverUrl: 'https://pos.contoh.id', deviceKey: 'k' }, ok)).toBeNull();
     const denied = (async () => json({}, 401)) as typeof fetch;
     expect(await testConnection({ serverUrl: 'https://pos.contoh.id', deviceKey: 'k' }, denied)).toContain('Kunci');
+  });
+
+  it('pairs a new PC with a code and brings the cashiers along', async () => {
+    const backend = createDemoBackend(demoProducts, { seedUsers: false });
+    const users = [
+      { id: 'a1', name: 'Bu Rina', role: 'ADMIN', pinHash: 'demo:9876', isActive: true, createdAt: '2026-12-10T00:00:00Z' },
+      { id: 'k1', name: 'Siti', role: 'KASIR', pinHash: 'demo:1111', isActive: true, createdAt: '2026-12-10T00:00:00Z' },
+    ];
+    const wrong = vi.fn(async () => json({ error: 'x' }, 401));
+    expect(await pairWithCode(backend, 'https://pos.contoh.id', '123456', wrong as typeof fetch)).toContain('Kode salah');
+    expect(await pairWithCode(backend, 'pos.contoh.id', '123456', wrong as typeof fetch)).toContain('https://');
+    expect(wrong).toHaveBeenCalledTimes(1);
+
+    const ok = vi.fn(async () => json({ deviceKey: 'kunci', pcNumber: 2, users }));
+    expect(await pairWithCode(backend, 'https://pos.contoh.id/', '123456', ok as typeof fetch)).toBeNull();
+    const [url, init] = ok.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('https://pos.contoh.id/api/kasir/pasang');
+    expect(JSON.parse(init.body as string)).toEqual({ code: '123456' });
+    expect(await backend.syncSettings()).toEqual({ serverUrl: 'https://pos.contoh.id', deviceKey: 'kunci' });
+    expect((await backend.staffStatus()).users.map((u) => u.name)).toEqual(['Bu Rina', 'Siti']);
+    expect(await backend.verifyPin('k1', '1111')).toMatchObject({ name: 'Siti' });
+
+    // Kasir baru dari PC lain ikut turun saat berkala.
+    const more = [...users, { ...users[1]!, id: 'k2', name: 'Budi', pinHash: 'demo:2222' }];
+    expect(await pullUsers(backend, (async () => json({ users: more })) as typeof fetch)).toBe(1);
+    expect(await pullUsers(backend, (async () => json({ users: more })) as typeof fetch)).toBe(0);
   });
 });
