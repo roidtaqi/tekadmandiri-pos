@@ -5,14 +5,16 @@ import { MorePage } from './pages/MorePage';
 import { ProductsPage } from './pages/ProductsPage';
 import { SalesPage } from './pages/SalesPage';
 import { ShiftPage } from './pages/ShiftPage';
+import { StockPage } from './pages/StockPage';
 import { SummaryPage } from './pages/SummaryPage';
 
-type Tab = 'ringkasan' | 'penjualan' | 'barang' | 'shift' | 'lainnya';
+type Tab = 'ringkasan' | 'penjualan' | 'barang' | 'stok' | 'shift' | 'lainnya';
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'ringkasan', label: 'Ringkasan', icon: 'M3 12 12 4l9 8M5 10v10h14V10' },
   { id: 'penjualan', label: 'Penjualan', icon: 'M4 20V10M10 20V4M16 20v-7M22 20H2' },
   { id: 'barang', label: 'Barang', icon: 'M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8' },
+  { id: 'stok', label: 'Stok', icon: 'M4 4h16v6H4zM4 14h7v6H4zM15 14h5v6h-5' },
   { id: 'shift', label: 'Shift & Kas', icon: 'M3 7h18v12H3zM3 11h18M7 15h3' },
   { id: 'lainnya', label: 'Lainnya', icon: 'M5 12h.5M12 12h.5M19 12h.5' },
 ];
@@ -80,6 +82,7 @@ export function App() {
         {tab === 'ringkasan' && <SummaryPage onExpired={onExpired} />}
         {tab === 'penjualan' && <SalesPage onExpired={onExpired} />}
         {tab === 'barang' && <ProductsPage onExpired={onExpired} />}
+        {tab === 'stok' && <StockPage onExpired={onExpired} />}
         {tab === 'shift' && <ShiftPage onExpired={onExpired} />}
         {tab === 'lainnya' && <MorePage user={user} onSignOut={signOut} />}
       </main>
