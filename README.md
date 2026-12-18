@@ -66,8 +66,10 @@ Laci dibuka otomatis bila ada pembayaran tunai.
 | F2 | Cari barang |
 | F4 | Ubah jumlah barang terpilih (atau klik angkanya) |
 | + / − | Tambah / kurangi barang terpilih |
-| Delete | Hapus barang terpilih |
+| Backspace / Delete | Hapus barang terpilih (muncul peringatan; tekan Backspace lagi = hapus, Esc = batal) |
 | F6 | Tahan transaksi; saat keranjang kosong, lanjutkan yang ditahan |
 | F8 | Bayar |
 | F9 | Cek harga dan stok |
-| Esc | Kembali / tutup kotak |
+| Esc | Di layar jualan: hapus tulisan di kolom scan, atau bila sudah kosong tanya Hapus Semua (Y = ya). Di kotak lain: kembali / tutup |
+| Ctrl+Z | Batalkan hapus barang terakhir |
+| Enter di Cek Harga | Masukkan barang ke keranjang (panah atas/bawah pilih satuan) |

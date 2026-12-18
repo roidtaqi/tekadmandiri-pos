@@ -31,11 +31,12 @@ type Dialog =
   | { kind: 'none' }
   | { kind: 'search'; query: string }
   | { kind: 'priceSearch'; query: string }
-  | { kind: 'price'; product: Product }
+  | { kind: 'price'; product: Product; unitIndex: number }
   | { kind: 'qty'; key: string }
   | { kind: 'pay' }
   | { kind: 'held' }
   | { kind: 'confirmClear' }
+  | { kind: 'confirmRemove'; key: string }
   | { kind: 'cashOut' };
 
 interface Notice {
@@ -67,6 +68,8 @@ interface SalesScreenProps {
 }
 
 const MAX_HELD = 5;
+/** Di peringatan hapus barang, menekan Backspace atau Delete sekali lagi berarti "ya, hapus". */
+const REMOVE_KEYS = ['Backspace', 'Delete'];
 
 export function SalesScreen({
   backend,
@@ -145,6 +148,12 @@ export function SalesScreen({
     const line = cart.lines.find((item) => item.key === key);
     if (line && next.lines.length < cart.lines.length) removeWithUndo(next, `${line.product.name} dihapus.`);
     else updateCart(next);
+  };
+
+  /** Hapus satu baris barang: selalu lewat peringatan dulu (Backspace, Delete, atau tombol Hapus). */
+  const askRemove = (key: string) => {
+    setSelectedKey(key);
+    setDialog({ kind: 'confirmRemove', key });
   };
 
   const undoRemoval = () => {
@@ -338,7 +347,8 @@ export function SalesScreen({
       const scanEmpty = (scanRef.current?.value ?? '') === '';
       // Delete, + dan - hanya untuk barang terpilih bila kasir tidak sedang mengetik di kolom scan.
       if (scanEmpty && selected) {
-        keys.Delete = () => removeWithUndo(removeLine(cart, selected.key), `${selected.product.name} dihapus.`);
+        keys.Backspace = () => askRemove(selected.key);
+        keys.Delete = () => askRemove(selected.key);
         keys['+'] = () => updateCart(changeQty(cart, selected.key, 1));
         keys['-'] = () => changeQtyWithUndo(selected.key, -1);
       }
@@ -347,12 +357,22 @@ export function SalesScreen({
         undoRemoval();
         return;
       }
+      // Esc: kosongkan dulu tulisan di kolom scan; bila sudah kosong, tanya hapus semua keranjang.
+      keys.Escape = () => {
+        if (!scanEmpty) setScanText('');
+        else if (cart.lines.length > 0) setDialog({ kind: 'confirmClear' });
+      };
       if (summary.lines.length > 0) {
         const index = summary.lines.findIndex((line) => line.key === selectedKey);
         keys.ArrowUp = () => setSelectedKey(summary.lines[Math.max(0, index - 1)]!.key);
         keys.ArrowDown = () => setSelectedKey(summary.lines[Math.min(summary.lines.length - 1, index + 1)]!.key);
       }
       const action = keys[event.key];
+      // Tombol yang ditahan tidak boleh membuka peringatan berkali-kali.
+      if (action && event.repeat && (event.key === 'Escape' || event.key === 'Backspace' || event.key === 'Delete')) {
+        event.preventDefault();
+        return;
+      }
       if (action) {
         event.preventDefault();
         action();
@@ -367,6 +387,8 @@ export function SalesScreen({
     return () => window.removeEventListener('keydown', onKey);
   });
 
+  const removeLineItem =
+    dialog.kind === 'confirmRemove' ? summary.lines.find((line) => line.key === dialog.key) : undefined;
   const qtyLine = dialog.kind === 'qty' ? summary.lines.find((line) => line.key === dialog.key) : undefined;
 
   return (
@@ -525,8 +547,7 @@ export function SalesScreen({
                           aria-label={`Hapus ${line.product.name}`}
                           onClick={(event) => {
                             event.stopPropagation();
-                            removeWithUndo(removeLine(cart, line.key), `${line.product.name} dihapus.`);
-                            focusScan();
+                            askRemove(line.key);
                           }}
                         >
                           Hapus
@@ -572,7 +593,7 @@ export function SalesScreen({
             disabled={cart.lines.length === 0}
             onClick={() => setDialog({ kind: 'confirmClear' })}
           >
-            Hapus Semua
+            <kbd>Esc</kbd> Hapus Semua
           </button>
         </aside>
       </main>
@@ -595,12 +616,13 @@ export function SalesScreen({
           index={searchIndex}
           initialQuery={dialog.query}
           onClose={closeDialog}
-          onChoose={(choice) => setDialog({ kind: 'price', product: choice.product })}
+          onChoose={(choice) => setDialog({ kind: 'price', product: choice.product, unitIndex: choice.unitIndex })}
         />
       )}
       {dialog.kind === 'price' && (
         <PriceCheckDialog
           product={dialog.product}
+          unitIndex={dialog.unitIndex}
           onClose={closeDialog}
           onAdd={(unitIndex) => {
             addToCart(dialog.product, unitIndex);
@@ -627,6 +649,28 @@ export function SalesScreen({
           onClose={closeDialog}
           onConfirm={() => {
             removeWithUndo(emptyCart, 'Keranjang dikosongkan.');
+            closeDialog();
+          }}
+        />
+      )}
+      {dialog.kind === 'confirmRemove' && removeLineItem && (
+        <ConfirmDialog
+          title="Hapus barang ini?"
+          message={
+            <>
+              <p>
+                <strong>{removeLineItem.product.name}</strong> ({removeLineItem.qty} {removeLineItem.unitName},{' '}
+                {formatRupiah(removeLineItem.subtotal)}) akan dihapus dari keranjang.
+              </p>
+              <p className="confirm-warning">Sisihkan barangnya dari meja supaya tidak ter-scan lagi.</p>
+            </>
+          }
+          confirmLabel="Ya, hapus"
+          confirmKeys={REMOVE_KEYS}
+          confirmKeyLabel="Backspace"
+          onClose={closeDialog}
+          onConfirm={() => {
+            removeWithUndo(removeLine(cart, removeLineItem.key), `${removeLineItem.product.name} dihapus.`);
             closeDialog();
           }}
         />
