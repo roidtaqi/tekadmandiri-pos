@@ -31,7 +31,7 @@ describe.skipIf(!url)('server API', () => {
   });
 
   beforeEach(async () => {
-    await db.query('TRUNCATE kasir_pairing_codes, kasir_pcs, web_sessions, sales, cash_movements, shifts, users, stock_movements, price_tiers, product_units, products, categories CASCADE');
+    await db.query('TRUNCATE stock_receipts, kasir_pairing_codes, kasir_pcs, web_sessions, sales, cash_movements, shifts, users, stock_movements, price_tiers, product_units, products, categories CASCADE');
     const category = await db.query<{ id: string }>(`INSERT INTO categories (name) VALUES ('Mi Instan') RETURNING id`);
     const product = await db.query<{ id: string }>(
       `INSERT INTO products (code, name, category_id, stock, avg_cost) VALUES ('089686010947', 'Indomie Goreng 85g', $1, 480, 2900) RETURNING id`,
@@ -600,5 +600,59 @@ describe.skipIf(!url)('server API', () => {
     await pushApp.inject({ method: 'POST', url: `/web-api/akun-admin/${adminId}/cabut`, headers: owner });
     expect((await pushApp.inject({ method: 'GET', url: '/web-api/saya', headers: admin })).statusCode).toBe(401);
     await pushApp.close();
+  });
+
+  it('records stock in, a stock count, and lists what to buy', async () => {
+    await upsertOwner(db, 'Pak Owner', 'stok@toko.id', 'rahasia123');
+    const ok = await app.inject({ method: 'POST', url: '/web-api/masuk', payload: { email: 'stok@toko.id', password: 'rahasia123' } });
+    const web = { authorization: `Bearer ${ok.json().token}` };
+    const dus = await db.query<{ id: string }>(`SELECT id FROM product_units WHERE name = 'DUS'`);
+
+    // Laku 90 pcs dalam 30 hari = 3/hari. Stok 480 - 90 = 390: cukup lama, belum perlu dibeli.
+    const sold = sale({
+      createdAt: new Date(Date.now() - 86_400_000).toISOString(),
+      items: [{ productId, productName: 'Indomie Goreng 85g', unitName: 'PCS', unitContents: 1, qty: 90, baseQty: 90,
+        unitPrice: 3300, subtotal: 297000, isWholesale: true }],
+      total: 297000, payments: [{ method: 'CASH', amount: 297000 }], cashReceived: 297000, change: 0,
+    });
+    await app.inject({ method: 'POST', url: '/api/sales/sync', headers: auth, payload: { sales: [sold] } });
+    let list = await app.inject({ method: 'GET', url: '/web-api/stok/beli', headers: web });
+    expect(list.json().items).toEqual([]);
+
+    // Dihitung: tinggal 10 pcs (hilang 380). Sekarang perlu dibeli.
+    const counted = await app.inject({ method: 'POST', url: '/web-api/stok/hitung', headers: web,
+      payload: { items: [{ productId, counted: 10 }] } });
+    expect(counted.json().results[0]).toMatchObject({ before: 390, counted: 10, difference: -380, value: -380 * 2900 });
+    list = await app.inject({ method: 'GET', url: '/web-api/stok/beli', headers: web });
+    expect(list.json().items[0]).toMatchObject({ name: 'Indomie Goreng 85g', stock: 10, reason: 'cepat-habis', suggest: 32 });
+
+    // Penjualan sebelum dihitung yang baru terkirim tidak mengurangi stok lagi.
+    await app.inject({ method: 'POST', url: '/api/sales/sync', headers: auth,
+      payload: { sales: [sale({ createdAt: new Date(Date.now() - 3_600_000).toISOString() })] } });
+    expect((await db.query(`SELECT stock FROM products WHERE id = $1`, [productId])).rows[0].stock).toBe(10);
+
+    // Datang 2 dus @ 124.000 (3.100/pcs): stok 10 + 80 = 90, modal (10x2900 + 248000) / 90.
+    const received = await app.inject({ method: 'POST', url: '/web-api/stok/masuk', headers: web,
+      payload: { supplier: 'Sales Indofood', items: [{ productId, unitId: dus.rows[0]!.id, qty: 2, unitCost: 124000 }] } });
+    expect(received.statusCode).toBe(200);
+    expect(received.json()).toMatchObject({ items: 1, totalCost: 248000 });
+    const after = (await db.query(`SELECT stock, avg_cost FROM products WHERE id = $1`, [productId])).rows[0];
+    expect(after).toEqual({ stock: 90, avg_cost: Math.round((10 * 2900 + 248000) / 90) });
+    const receipts = await app.inject({ method: 'GET', url: '/web-api/stok/masuk', headers: web });
+    expect(receipts.json().receipts[0]).toMatchObject({ supplier: 'Sales Indofood', items: [{ qty: 2, unit: 'DUS', unitCost: 124000 }] });
+
+    // Batas minimum manual 100: masuk daftar lagi walau stok cukup untuk 30 hari.
+    list = await app.inject({ method: 'GET', url: '/web-api/stok/beli', headers: web });
+    expect(list.json().items).toEqual([]);
+    await app.inject({ method: 'POST', url: `/web-api/barang/${productId}/batas-stok`, headers: web, payload: { minStock: 100 } });
+    list = await app.inject({ method: 'GET', url: '/web-api/stok/beli', headers: web });
+    expect(list.json().items[0]).toMatchObject({ reason: 'di-bawah-batas', minStock: 100 });
+
+    const counts = await app.inject({ method: 'GET', url: '/web-api/stok/hitung', headers: web });
+    expect(counts.json().counts[0]).toMatchObject({ name: 'Indomie Goreng 85g', difference: -380, by: 'Pak Owner' });
+
+    const bad = await app.inject({ method: 'POST', url: '/web-api/stok/masuk', headers: web,
+      payload: { items: [{ productId, unitId: randomUUID(), qty: 1 }] } });
+    expect(bad.statusCode).toBe(400);
   });
 });

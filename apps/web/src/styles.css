@@ -138,7 +138,8 @@ button {
   font-weight: 600;
 }
 
-.field input {
+.field input,
+.field select {
   min-height: 48px;
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -197,6 +198,16 @@ button {
 
 .tab:has(.tab-short) .tab-label {
   display: none;
+}
+
+/* 7 menu di HP: huruf sedikit lebih kecil supaya label tidak berdempet. */
+@media (max-width: 899px) {
+  .tab {
+    font-size: 11px;
+    padding: 0 1px;
+    min-width: 0;
+    white-space: nowrap;
+  }
 }
 
 /* Angka merah: harga yang menunggu persetujuan. */
@@ -300,6 +311,11 @@ button {
 .pill-grey {
   background: var(--grey);
   color: var(--muted);
+}
+
+.pill-red {
+  background: #fee2e2;
+  color: var(--red);
 }
 
 .pill-amber {
@@ -881,4 +897,32 @@ details summary {
   gap: 12px;
   padding: 12px 0;
   border-top: 1px solid var(--line-soft);
+/* Stok: cari barang, riwayat yang bisa dibuka */
+.picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.picker-results {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0 12px;
+}
+
+.picker-results .row:first-child {
+  border-top: 0;
+}
+
+.row-details > summary {
+  list-style: none;
+}
+
+.row-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.field select {
+  background: var(--card);
+  color: inherit;
 }

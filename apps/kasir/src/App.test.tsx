@@ -155,3 +155,15 @@ describe('PC kasir baru', () => {
     fetchMock.mockRestore();
   });
 });
+
+describe('Pengaturan Server', () => {
+  it('only shows the button when an admin name is chosen', async () => {
+    const user = userEvent.setup();
+    render(<App backend={createDemoBackend()} />);
+    await user.click(await screen.findByRole('button', { name: /Siti/ }));
+    expect(screen.queryByRole('button', { name: 'Pengaturan Server' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^AAdmin/ }));
+    await user.click(screen.getByRole('button', { name: 'Pengaturan Server' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+});

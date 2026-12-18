@@ -6,15 +6,17 @@ import { MorePage } from './pages/MorePage';
 import { ProductsPage } from './pages/ProductsPage';
 import { SalesPage } from './pages/SalesPage';
 import { ShiftPage } from './pages/ShiftPage';
+import { StockPage } from './pages/StockPage';
 import { SummaryPage } from './pages/SummaryPage';
 
-type Tab = 'ringkasan' | 'penjualan' | 'barang' | 'persetujuan' | 'shift' | 'lainnya';
+type Tab = 'ringkasan' | 'penjualan' | 'barang' | 'stok' | 'persetujuan' | 'shift' | 'lainnya';
 
-// short: label di menu bawah HP yang sempit (6 menu); label lengkap di laptop.
+// short: label di menu bawah HP yang sempit (7 menu); label lengkap di laptop.
 const TABS: { id: Tab; label: string; short?: string; icon: string }[] = [
   { id: 'ringkasan', label: 'Ringkasan', icon: 'M3 12 12 4l9 8M5 10v10h14V10' },
-  { id: 'penjualan', label: 'Penjualan', icon: 'M4 20V10M10 20V4M16 20v-7M22 20H2' },
+  { id: 'penjualan', label: 'Penjualan', short: 'Jualan', icon: 'M4 20V10M10 20V4M16 20v-7M22 20H2' },
   { id: 'barang', label: 'Barang', icon: 'M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8' },
+  { id: 'stok', label: 'Stok', icon: 'M4 4h16v6H4zM4 14h7v6H4zM15 14h5v6h-5' },
   { id: 'persetujuan', label: 'Persetujuan', short: 'Setujui', icon: 'M9 12l2 2 4-4M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18' },
   { id: 'shift', label: 'Shift & Kas', short: 'Shift', icon: 'M3 7h18v12H3zM3 11h18M7 15h3' },
   { id: 'lainnya', label: 'Lainnya', icon: 'M5 12h.5M12 12h.5M19 12h.5' },
@@ -109,6 +111,7 @@ export function App() {
         {tab === 'penjualan' && <SalesPage onExpired={onExpired} />}
         {tab === 'barang' && <ProductsPage onExpired={onExpired} role={user.role} />}
         {tab === 'persetujuan' && <ApprovalsPage user={user} onExpired={onExpired} onCount={setPending} />}
+        {tab === 'stok' && <StockPage onExpired={onExpired} />}
         {tab === 'shift' && <ShiftPage onExpired={onExpired} />}
         {tab === 'lainnya' && <MorePage user={user} onSignOut={signOut} />}
       </main>

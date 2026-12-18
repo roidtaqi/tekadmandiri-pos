@@ -10,3 +10,4 @@ export * from './shift';
 export * from './productImport';
 export * from './productEdit';
 export * from './priceApproval';
+export * from './stock';

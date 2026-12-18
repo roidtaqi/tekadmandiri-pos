@@ -376,11 +376,12 @@ export interface ProductDetail extends ProductDraft {
   stock: number;
   /** Ajuan harga admin yang menunggu persetujuan pemilik, bila ada. */
   pending?: { requestedBy: string; createdAt: string; next: { unitId: string; unit: string; tiers: { minQty: number; price: number }[] }[] };
+  minStock: number;
 }
 
 export async function getProduct(db: Db | pg.PoolClient, id: string): Promise<ProductDetail | null> {
   const { rows } = await db.query<ProductDetail>(
-    `SELECT p.id, p.code, p.name, c.name AS category, p.avg_cost AS cost, p.is_active AS "isActive", p.stock,
+    `SELECT p.id, p.code, p.name, c.name AS category, p.avg_cost AS cost, p.is_active AS "isActive", p.stock, p.min_stock AS "minStock",
        COALESCE((
          SELECT json_agg(json_build_object(
            'id', u.id, 'name', u.name, 'contents', u.contents, 'barcode', u.barcode,

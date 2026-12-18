@@ -78,9 +78,14 @@ export async function recordSale(db: Db, sale: SaleInput): Promise<'created' | '
     for (const item of sale.items) {
       const productId = UUID.test(item.productId) ? item.productId : null;
       const product = productId
-        ? await client.query<{ avg_cost: number }>(
-            `UPDATE products SET stock = stock - $2, updated_at = now() WHERE id = $1 RETURNING avg_cost`,
-            [productId, item.baseQty],
+        ? await client.query<{ avg_cost: number; applied: number }>(
+            // Penjualan yang terjadi sebelum stok terakhir dihitung (terkirim terlambat) sudah
+            // tidak ada di rak saat dihitung, jadi tidak mengurangi stok lagi.
+            `UPDATE products SET
+               stock = stock - CASE WHEN counted_at > $3 THEN 0 ELSE $2 END, updated_at = now()
+             WHERE id = $1
+             RETURNING avg_cost, CASE WHEN counted_at > $3 THEN 0 ELSE $2 END AS applied`,
+            [productId, item.baseQty, sale.createdAt],
           )
         : null;
       const found = product?.rows[0];
@@ -102,10 +107,10 @@ export async function recordSale(db: Db, sale: SaleInput): Promise<'created' | '
           found ? found.avg_cost * item.baseQty : 0,
         ],
       );
-      if (found) {
+      if (found && Number(found.applied) > 0) {
         await client.query(
           `INSERT INTO stock_movements (product_id, qty_change, reason, ref_id) VALUES ($1, $2, 'SALE', $3)`,
-          [productId, -item.baseQty, sale.receiptNumber],
+          [productId, -Number(found.applied), sale.receiptNumber],
         );
       }
     }

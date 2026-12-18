@@ -36,11 +36,6 @@ function PairKasirCard() {
   return (
     <section className="card">
       <strong>Sambungkan PC Kasir</strong>
-      <p className="muted">
-        Untuk PC kasir baru atau pengganti. Pasang aplikasi kasir di PC itu, lalu ketik kode ini di layar pertamanya.
-        Nama dan PIN semua kasir ikut terpasang. Bila mengganti PC lama, pastikan di PC lama tidak ada lagi data yang
-        menunggu dikirim.
-      </p>
       {made && left > 0 ? (
         <>
           <p className="pair-code" aria-label="Kode sambung">

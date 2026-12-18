@@ -64,7 +64,8 @@ dengan struk PC lain. Kasir yang ditambah di satu PC ikut muncul di PC lain dala
 Bila alamat server pindah (misalnya ke domain toko), isi variabel `KASIR_SERVER_URL` di GitHub
 (Settings > Secrets and variables > Actions > Variables), lalu buat installer baru.
 
-**Cara manual (PC pertama, atau bila kode tidak bisa dipakai):** di layar masuk, tekan
+**Cara manual (PC pertama, atau bila kode tidak bisa dipakai):** di layar masuk, pilih nama
+admin (tombol **Pengaturan Server** di kanan atas hanya muncul saat nama admin dipilih), lalu tekan
 **Pengaturan Server**. Isi alamat server dan kunci perangkat, tekan **Tes Koneksi**, lalu admin
 mengetik PIN dan **Simpan**.
 

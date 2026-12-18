@@ -121,9 +121,12 @@ export function LoginScreen({
           </div>
         </div>
         <div className="staff-actions">
-          <button type="button" className="btn btn-topbar" onClick={() => setServerOpen(true)}>
-            Pengaturan Server
-          </button>
+          {/* Hanya untuk admin: muncul setelah nama admin dipilih, supaya kasir tidak bingung. */}
+          {chosen?.role === 'ADMIN' && !open && (
+            <button type="button" className="btn btn-topbar" onClick={() => setServerOpen(true)}>
+              Pengaturan Server
+            </button>
+          )}
           {!open && (
             <button type="button" className="btn btn-topbar" onClick={() => setAdding(true)}>
               Tambah Kasir
