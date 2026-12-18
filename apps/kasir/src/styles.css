@@ -158,10 +158,24 @@ input {
 
 /* Tengah: keranjang */
 .cart {
+  display: flex;
+  flex-direction: column;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 16px;
   overflow: auto;
+}
+
+.cart-keys {
+  position: sticky;
+  bottom: 0;
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--panel);
+  margin-top: auto;
+  border-top: 1px solid var(--line);
+  font-size: 18px;
+  color: var(--muted);
 }
 
 .cart-table {

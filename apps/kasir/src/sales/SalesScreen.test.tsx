@@ -395,4 +395,34 @@ describe('tanpa mouse: tombol panah', () => {
     await user.keyboard('{Control>}z{/Control}');
     expect(screen.getAllByTestId('cart-line')).toHaveLength(2);
   });
+
+  it('numpad + and - change the selected item, even while text is in the scan field', async () => {
+    const { user, scan, scanCode } = setup();
+    await scanCode(INDOMIE);
+    await scanCode(AQUA);
+    await user.keyboard('{ArrowUp}');
+    fireEvent.keyDown(window, { key: '+', code: 'NumpadAdd' });
+    fireEvent.keyDown(window, { key: '+', code: 'NumpadAdd' });
+    let lines = screen.getAllByTestId('cart-line');
+    expect(within(lines[0]!).getByText('3 PCS')).toBeInTheDocument();
+    expect(within(lines[1]!).getByText('1 PCS')).toBeInTheDocument();
+
+    await user.type(scan, '12');
+    fireEvent.keyDown(window, { key: '-', code: 'NumpadSubtract' });
+    lines = screen.getAllByTestId('cart-line');
+    expect(within(lines[0]!).getByText('2 PCS')).toBeInTheDocument();
+    expect(scan).toHaveValue('12');
+  });
+
+  it('asks before - removes the last piece of an item', async () => {
+    const { user, scanCode } = setup();
+    await scanCode(AQUA);
+    fireEvent.keyDown(window, { key: '-', code: 'NumpadSubtract' });
+    expect(screen.getByRole('dialog', { name: 'Hapus barang ini?' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.getAllByTestId('cart-line')).toHaveLength(1);
+    await user.click(screen.getByLabelText('Kurangi Aqua Botol 600ml'));
+    await user.keyboard('y');
+    expect(screen.queryAllByTestId('cart-line')).toHaveLength(0);
+  });
 });
