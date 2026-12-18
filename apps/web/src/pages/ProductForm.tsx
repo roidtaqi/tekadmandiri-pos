@@ -1,13 +1,27 @@
 import { parseAmount, validateProductDraft, type ProductDraft, type UnitDraft } from '@tm/core';
 import { useEffect, useState } from 'react';
-import { api, SessionExpired } from '../api';
-import { formatRupiah } from '../format';
+import { api, SessionExpired, type UnitPrices, type WebUser } from '../api';
+import { formatRupiah, stampLabel } from '../format';
 import { MinStockEditor } from './StockPage';
 
 interface ProductDetail extends ProductDraft {
   id: string;
   stock: number;
+  /** Ajuan harga admin yang menunggu persetujuan pemilik. */
+  pending?: { requestedBy: string; createdAt: string; next: UnitPrices[] };
   minStock: number;
+}
+
+/** Admin melanjutkan dari harga yang sedang ia ajukan, bukan dari harga lama. */
+function withPendingPrices(product: ProductDetail): ProductDetail {
+  const next = product.pending?.next ?? [];
+  return {
+    ...product,
+    units: product.units.map((unit) => {
+      const asked = next.find((n) => n.unitId === unit.id);
+      return asked ? { ...unit, tiers: asked.tiers } : unit;
+    }),
+  };
 }
 
 interface TierForm {
@@ -88,15 +102,18 @@ function toDraft(form: Form): ProductDraft {
 /** Formulir ubah atau tambah barang. Tanpa `id` = barang baru. */
 export function ProductForm({
   id,
+  role,
   onClose,
   onExpired,
 }: {
   id: string | null;
+  role: WebUser['role'];
   onClose: (changed: boolean) => void;
   onExpired: () => void;
 }) {
   const [form, setForm] = useState<Form | null>(id ? null : emptyForm());
   const [stock, setStock] = useState(0);
+  const [pending, setPending] = useState<ProductDetail['pending'] | null>(null);
   const [minStock, setMinStock] = useState(0);
   const [editMin, setEditMin] = useState(false);
   const [categories, setCategories] = useState<string[]>([]);
@@ -112,12 +129,13 @@ export function ProductForm({
     api<{ categories: string[] }>('kategori').then((r) => setCategories(r.categories), fail);
     if (id) {
       api<ProductDetail>(`barang/${id}`).then((product) => {
-        setForm(toForm(product));
+        setForm(toForm(role === 'ADMIN' ? withPendingPrices(product) : product));
         setStock(product.stock);
+        setPending(product.pending ?? null);
         setMinStock(product.minStock);
       }, fail);
     }
-  }, [id]);
+  }, [id, role]);
 
   if (!form) {
     return (
@@ -180,6 +198,19 @@ export function ProductForm({
           </button>
         </div>
       </header>
+
+      {role === 'ADMIN' && (
+        <p className="note-amber">
+          Perubahan harga jual menunggu persetujuan pemilik; sampai itu kasir tetap memakai harga lama. Nama, satuan,
+          barcode, kategori, dan modal langsung tersimpan.
+        </p>
+      )}
+      {role === 'PEMILIK' && pending && (
+        <p className="note-amber">
+          {pending.requestedBy} mengajukan harga baru ({stampLabel(pending.createdAt)}). Setujui atau tolak di menu
+          Persetujuan. Bila Anda mengubah harga di sini, harga Anda langsung berlaku dan ajuan itu dibatalkan.
+        </p>
+      )}
 
       <section className="card form-card">
         <label className="field">

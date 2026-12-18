@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api, getToken, setToken, type WebUser } from './api';
+import { ApprovalsPage } from './pages/ApprovalsPage';
 import { LoginPage } from './pages/LoginPage';
 import { MorePage } from './pages/MorePage';
 import { ProductsPage } from './pages/ProductsPage';
@@ -8,14 +9,16 @@ import { ShiftPage } from './pages/ShiftPage';
 import { StockPage } from './pages/StockPage';
 import { SummaryPage } from './pages/SummaryPage';
 
-type Tab = 'ringkasan' | 'penjualan' | 'barang' | 'stok' | 'shift' | 'lainnya';
+type Tab = 'ringkasan' | 'penjualan' | 'barang' | 'stok' | 'persetujuan' | 'shift' | 'lainnya';
 
-const TABS: { id: Tab; label: string; icon: string }[] = [
+// short: label di menu bawah HP yang sempit (7 menu); label lengkap di laptop.
+const TABS: { id: Tab; label: string; short?: string; icon: string }[] = [
   { id: 'ringkasan', label: 'Ringkasan', icon: 'M3 12 12 4l9 8M5 10v10h14V10' },
-  { id: 'penjualan', label: 'Penjualan', icon: 'M4 20V10M10 20V4M16 20v-7M22 20H2' },
+  { id: 'penjualan', label: 'Penjualan', short: 'Jualan', icon: 'M4 20V10M10 20V4M16 20v-7M22 20H2' },
   { id: 'barang', label: 'Barang', icon: 'M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8' },
   { id: 'stok', label: 'Stok', icon: 'M4 4h16v6H4zM4 14h7v6H4zM15 14h5v6h-5' },
-  { id: 'shift', label: 'Shift & Kas', icon: 'M3 7h18v12H3zM3 11h18M7 15h3' },
+  { id: 'persetujuan', label: 'Persetujuan', short: 'Setujui', icon: 'M9 12l2 2 4-4M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18' },
+  { id: 'shift', label: 'Shift & Kas', short: 'Shift', icon: 'M3 7h18v12H3zM3 11h18M7 15h3' },
   { id: 'lainnya', label: 'Lainnya', icon: 'M5 12h.5M12 12h.5M19 12h.5' },
 ];
 
@@ -29,6 +32,25 @@ export function App() {
   const [user, setUser] = useState<WebUser | null>(null);
   const [checking, setChecking] = useState(() => !!getToken());
   const [tab, setTab] = useState<Tab>(tabFromHash);
+  // Jumlah harga yang menunggu persetujuan, tampil sebagai angka merah di menu.
+  const [pending, setPending] = useState(0);
+
+  useEffect(() => {
+    if (!user) return;
+    const load = () =>
+      api<{ pending: number }>('persetujuan/jumlah').then(
+        (r) => setPending(r.pending),
+        () => undefined,
+      );
+    void load();
+    const timer = window.setInterval(load, 60_000);
+    const onVisible = () => document.visibilityState === 'visible' && void load();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [user]);
 
   useEffect(() => {
     if (!getToken()) return;
@@ -48,10 +70,10 @@ export function App() {
     setToken(null);
     setUser(null);
   };
-  const onExpired = () => {
+  const onExpired = useCallback(() => {
     setToken(null);
     setUser(null);
-  };
+  }, []);
 
   if (checking) return <div className="splash">Membuka...</div>;
   if (!user) {
@@ -74,14 +96,21 @@ export function App() {
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d={t.icon} />
             </svg>
-            {t.label}
+            <span className="tab-label">{t.label}</span>
+            {t.short && <span className="tab-short">{t.short}</span>}
+            {t.id === 'persetujuan' && pending > 0 && (
+              <span className="tab-badge" aria-label={`${pending} menunggu`}>
+                {pending > 99 ? '99+' : pending}
+              </span>
+            )}
           </a>
         ))}
       </nav>
       <main className="content">
         {tab === 'ringkasan' && <SummaryPage onExpired={onExpired} />}
         {tab === 'penjualan' && <SalesPage onExpired={onExpired} />}
-        {tab === 'barang' && <ProductsPage onExpired={onExpired} />}
+        {tab === 'barang' && <ProductsPage onExpired={onExpired} role={user.role} />}
+        {tab === 'persetujuan' && <ApprovalsPage user={user} onExpired={onExpired} onCount={setPending} />}
         {tab === 'stok' && <StockPage onExpired={onExpired} />}
         {tab === 'shift' && <ShiftPage onExpired={onExpired} />}
         {tab === 'lainnya' && <MorePage user={user} onSignOut={signOut} />}
