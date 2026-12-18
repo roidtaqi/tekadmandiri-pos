@@ -35,11 +35,6 @@ function PairKasirCard() {
   return (
     <section className="card">
       <strong>Sambungkan PC Kasir</strong>
-      <p className="muted">
-        Untuk PC kasir baru atau pengganti. Pasang aplikasi kasir di PC itu, lalu ketik kode ini di layar pertamanya.
-        Nama dan PIN semua kasir ikut terpasang. Bila mengganti PC lama, pastikan di PC lama tidak ada lagi data yang
-        menunggu dikirim.
-      </p>
       {made && left > 0 ? (
         <>
           <p className="pair-code" aria-label="Kode sambung">
@@ -77,10 +72,6 @@ export function MorePage({ user, onSignOut }: { user: WebUser; onSignOut: () => 
           iPhone: buka di Safari, ketuk tombol Bagikan, lalu <b>Tambahkan ke Layar Utama</b>. Android: buka di Chrome,
           ketuk menu titik tiga, lalu <b>Tambahkan ke layar utama</b>.
         </p>
-      </section>
-      <section className="card">
-        <strong>Segera hadir</strong>
-        <p className="muted">Isi dan ubah harga, persetujuan harga, stok perlu dibeli, dan notifikasi HP.</p>
       </section>
       <button type="button" className="btn btn-grey" onClick={onSignOut}>
         Keluar
