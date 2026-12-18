@@ -1,7 +1,43 @@
-import { normalizeProductDraft, validateProductDraft, type ProductDraft } from '@tm/core';
+import { changedUnits, normalizeProductDraft, validateProductDraft, type ProductDraft } from '@tm/core';
 import type pg from 'pg';
 import { z } from 'zod';
+import { currentPrices, replacePending, requestPriceChange } from './approvals';
+import type { WebUser } from './auth';
 import { withTransaction, type Db } from './db';
+
+/** Ajuan harga yang baru dibuat admin, untuk notifikasi HP pemilik. */
+export interface MadeRequest {
+  name: string;
+  summary: string;
+}
+
+/**
+ * Harga eceran satuan terkecil yang sedang diajukan admin (menunggu persetujuan).
+ * Pakai bersama alias p (products) dan u (satuan terkecil).
+ */
+const PENDING_PRICE_SQL = `(
+  SELECT (nu->'tiers'->0->>'price')::bigint
+  FROM price_change_requests r, jsonb_array_elements(r.new_prices) nu
+  WHERE r.product_id = p.id AND r.status = 'PENDING' AND nu->>'unitId' = u.id::text
+) AS "pendingPrice",
+EXISTS (SELECT 1 FROM price_change_requests r WHERE r.product_id = p.id AND r.status = 'PENDING') AS "hasPending"`;
+
+/**
+ * Admin: harga eceran baru untuk satuan terkecil diajukan, harga grosir yang ada tetap.
+ */
+async function requestRetailPrice(
+  client: pg.PoolClient,
+  productId: string,
+  unitId: string,
+  price: number,
+  actor: WebUser,
+): Promise<string | null> {
+  const unit = (await currentPrices(client, productId)).find((u) => u.unitId === unitId);
+  if (!unit) return null;
+  const tiers = [...unit.tiers.filter((t) => t.minQty !== 1), { minQty: 1, price }];
+  const made = await requestPriceChange(client, productId, actor.id, [{ ...unit, tiers }]);
+  return made?.summary ?? null;
+}
 
 const rupiah = z.number().int().min(0).max(1_000_000_000);
 
@@ -28,6 +64,8 @@ export interface ImportOutcome {
   created: number;
   updated: number;
   pricesSet: number;
+  /** Harga dari admin yang menunggu persetujuan pemilik. */
+  pricesRequested: number;
   /** Barcode yang tidak dipakai karena sudah milik barang lain. */
   barcodeTaken: string[];
 }
@@ -44,17 +82,23 @@ async function categoryIds(client: pg.PoolClient, names: string[]): Promise<Map<
 /**
  * Menyimpan barang hasil impor. Kode Stock jadi kunci: kode yang sudah ada diperbarui, yang baru ditambahkan.
  * - Nama, satuan terkecil, kategori, dan modal diperbarui bila ada di file.
- * - Harga jual eceran langsung berlaku karena yang mengimpor adalah pemilik.
+ * - Harga jual eceran dari pemilik langsung berlaku; dari admin menjadi ajuan yang menunggu persetujuan.
  * - Stok awal hanya diisi untuk barang baru, supaya stok yang sudah berjalan tidak tertimpa.
  * - Barang yang tidak ada di file dibiarkan.
  */
-export async function importProducts(db: Db, body: ImportBody, userId: string): Promise<ImportOutcome> {
+export async function importProducts(
+  db: Db,
+  body: ImportBody,
+  actor: WebUser,
+  made: MadeRequest[] = [],
+): Promise<ImportOutcome> {
+  const userId = actor.id;
   return withTransaction(db, async (client) => {
     const categories = await categoryIds(
       client,
       body.items.flatMap((item) => (item.category ? [item.category] : [])),
     );
-    const outcome: ImportOutcome = { created: 0, updated: 0, pricesSet: 0, barcodeTaken: [] };
+    const outcome: ImportOutcome = { created: 0, updated: 0, pricesSet: 0, pricesRequested: 0, barcodeTaken: [] };
     // Kode dicocokkan tanpa membedakan huruf besar/kecil (mis. "a20052752a" lama = "A20052752A" baru),
     // supaya tidak muncul barang kembar. Kode lama yang dipakai.
     const existing = await client.query<{ code: string }>(`SELECT code FROM products`);
@@ -118,7 +162,14 @@ export async function importProducts(db: Db, body: ImportBody, userId: string): 
         unitId = created.rows[0]!.id;
       }
 
-      if (item.price) {
+      if (item.price && actor.role === 'ADMIN') {
+        const summary = await requestRetailPrice(client, id, unitId, item.price, actor);
+        if (summary) {
+          made.push({ name: item.name, summary });
+          outcome.pricesRequested += 1;
+        }
+      } else if (item.price) {
+        await replacePending(client, id);
         await client.query(
           `INSERT INTO price_tiers (unit_id, min_qty, price) VALUES ($1, 1, $2)
            ON CONFLICT (unit_id, min_qty) DO UPDATE SET price = EXCLUDED.price`,
@@ -144,6 +195,9 @@ export interface ProductRow {
   price: number | null;
   cost: number;
   stock: number;
+  /** Harga eceran yang diajukan admin dan belum disetujui. */
+  pendingPrice: number | null;
+  hasPending: boolean;
 }
 
 export const listQuery = z.object({
@@ -157,7 +211,8 @@ const PAGE_SIZE = 50;
 /** Semua barang aktif untuk diunduh sebagai Excel, diisi harganya, lalu diimpor lagi. */
 export async function exportProducts(db: Db): Promise<ProductRow[]> {
   const { rows } = await db.query<ProductRow>(
-    `SELECT p.id, p.code, p.name, c.name AS category, u.name AS unit, t.price, p.avg_cost AS cost, p.stock
+    `SELECT p.id, p.code, p.name, c.name AS category, u.name AS unit, t.price, p.avg_cost AS cost, p.stock,
+       ${PENDING_PRICE_SQL}
      FROM products p
      LEFT JOIN categories c ON c.id = p.category_id
      LEFT JOIN LATERAL (
@@ -189,7 +244,8 @@ export async function listProducts(db: Db, query: z.infer<typeof listQuery>) {
     WHERE ${where.join(' AND ')}`;
   const [rows, totals] = await Promise.all([
     db.query<ProductRow>(
-      `SELECT p.id, p.code, p.name, c.name AS category, u.name AS unit, t.price, p.avg_cost AS cost, p.stock
+      `SELECT p.id, p.code, p.name, c.name AS category, u.name AS unit, t.price, p.avg_cost AS cost, p.stock,
+         ${PENDING_PRICE_SQL}
        ${from} ORDER BY p.name LIMIT ${PAGE_SIZE} OFFSET ${(query.page - 1) * PAGE_SIZE}`,
       params,
     ),
@@ -214,15 +270,19 @@ export const priceBody = z.object({
 });
 
 /**
- * Pemilik mengisi atau mengubah harga jual eceran (dan modal) satuan terkecil. Langsung berlaku
- * karena pemilik sendiri yang menyetujui harga; perubahan dicatat di log audit.
+ * Mengisi atau mengubah harga jual eceran (dan modal) satuan terkecil.
+ * Pemilik: langsung berlaku (ajuan admin yang menunggu untuk barang ini digantikan).
+ * Admin: modal langsung tersimpan, harga jual menjadi ajuan yang menunggu persetujuan pemilik.
+ * Perubahan dicatat di log audit.
  */
 export async function setPrice(
   db: Db,
   productId: string,
   body: z.infer<typeof priceBody>,
-  userId: string,
+  actor: WebUser,
+  made: MadeRequest[] = [],
 ): Promise<ProductRow | null> {
+  const userId = actor.id;
   return withTransaction(db, async (client) => {
     const current = await client.query<{ unit_id: string; price: number | null; cost: number }>(
       `SELECT u.id AS unit_id, t.price, p.avg_cost AS cost
@@ -236,11 +296,20 @@ export async function setPrice(
     );
     const before = current.rows[0];
     if (!before) return null;
-    await client.query(
-      `INSERT INTO price_tiers (unit_id, min_qty, price) VALUES ($1, 1, $2)
-       ON CONFLICT (unit_id, min_qty) DO UPDATE SET price = EXCLUDED.price`,
-      [before.unit_id, body.price],
-    );
+    if (actor.role === 'ADMIN') {
+      const summary = await requestRetailPrice(client, productId, before.unit_id, body.price, actor);
+      if (summary) {
+        const { rows } = await client.query<{ name: string }>(`SELECT name FROM products WHERE id = $1`, [productId]);
+        made.push({ name: rows[0]!.name, summary });
+      }
+    } else {
+      await replacePending(client, productId);
+      await client.query(
+        `INSERT INTO price_tiers (unit_id, min_qty, price) VALUES ($1, 1, $2)
+         ON CONFLICT (unit_id, min_qty) DO UPDATE SET price = EXCLUDED.price`,
+        [before.unit_id, body.price],
+      );
+    }
     await client.query(
       `UPDATE products SET avg_cost = COALESCE($2, avg_cost), updated_at = now() WHERE id = $1`,
       [productId, body.cost ?? null],
@@ -252,11 +321,12 @@ export async function setPrice(
         userId,
         productId,
         { price: before.price, cost: before.cost },
-        { price: body.price, cost: body.cost ?? before.cost },
+        { price: actor.role === 'ADMIN' ? before.price : body.price, cost: body.cost ?? before.cost },
       ],
     );
     const { rows } = await client.query<ProductRow>(
-      `SELECT p.id, p.code, p.name, c.name AS category, u.name AS unit, t.price, p.avg_cost AS cost, p.stock
+      `SELECT p.id, p.code, p.name, c.name AS category, u.name AS unit, t.price, p.avg_cost AS cost, p.stock,
+         ${PENDING_PRICE_SQL}
        FROM products p
        LEFT JOIN categories c ON c.id = p.category_id
        JOIN product_units u ON u.id = $2
@@ -304,6 +374,8 @@ export class ProductError extends Error {
 export interface ProductDetail extends ProductDraft {
   id: string;
   stock: number;
+  /** Ajuan harga admin yang menunggu persetujuan pemilik, bila ada. */
+  pending?: { requestedBy: string; createdAt: string; next: { unitId: string; unit: string; tiers: { minQty: number; price: number }[] }[] };
 }
 
 export async function getProduct(db: Db | pg.PoolClient, id: string): Promise<ProductDetail | null> {
@@ -331,6 +403,13 @@ export async function getProduct(db: Db | pg.PoolClient, id: string): Promise<Pr
     tiers: unit.tiers.map((tier) => ({ minQty: tier.minQty, price: Number(tier.price) })),
   }));
   for (const unit of product.units) if (unit.barcode === undefined) delete unit.barcode;
+  const pending = await db.query<NonNullable<ProductDetail['pending']>>(
+    `SELECT u.name AS "requestedBy", r.created_at AS "createdAt", r.new_prices AS next
+     FROM price_change_requests r JOIN users u ON u.id = r.requested_by
+     WHERE r.product_id = $1 AND r.status = 'PENDING'`,
+    [id],
+  );
+  if (pending.rows[0]) product.pending = pending.rows[0];
   return product;
 }
 
@@ -346,14 +425,19 @@ const isUniqueViolation = (error: unknown): error is { constraint?: string } =>
 
 /**
  * Menyimpan barang dari formulir web. Tanpa `id` = barang baru. Harga dari pemilik langsung berlaku.
+ * Dari admin: nama, satuan, barcode, kategori, dan modal langsung tersimpan, tetapi harga jual menjadi
+ * ajuan yang menunggu persetujuan pemilik (satuan baru belum punya harga sampai disetujui).
  * Satuan yang dihapus dari formulir ikut dihapus beserta harganya; stok tidak diubah di sini.
  */
 export async function saveProduct(
   db: Db,
   input: ProductDraft,
-  userId: string,
+  actor: WebUser,
   id?: string,
+  made: MadeRequest[] = [],
 ): Promise<ProductDetail> {
+  const userId = actor.id;
+  const isAdmin = actor.role === 'ADMIN';
   const errors = validateProductDraft(input);
   if (errors.length > 0) throw new ProductError(errors.join(' '), 400);
   const draft = normalizeProductDraft(input);
@@ -362,6 +446,7 @@ export async function saveProduct(
     return await withTransaction(db, async (client) => {
       const before = id ? await getProduct(client, id) : null;
       if (id && !before) throw new ProductError('Barang tidak ditemukan.', 404);
+      const pricesBefore = id ? await currentPrices(client, id) : [];
 
       let categoryId: string | null = null;
       if (draft.category) {
@@ -398,6 +483,7 @@ export async function saveProduct(
       ]);
       await client.query(`UPDATE product_units SET barcode = NULL, name = id::text WHERE product_id = $1`, [productId]);
 
+      const asked: { unitId: string; unit: string; contents: number; tiers: { minQty: number; price: number }[] }[] = [];
       for (const [sort, unit] of draft.units.entries()) {
         let unitId = unit.id;
         if (unitId) {
@@ -408,13 +494,17 @@ export async function saveProduct(
             unit.barcode ?? null,
             sort,
           ]);
-          await client.query(`DELETE FROM price_tiers WHERE unit_id = $1`, [unitId]);
+          if (!isAdmin) await client.query(`DELETE FROM price_tiers WHERE unit_id = $1`, [unitId]);
         } else {
           const created = await client.query<{ id: string }>(
             `INSERT INTO product_units (product_id, name, contents, barcode, sort) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
             [productId, unit.name, unit.contents, unit.barcode ?? null, sort],
           );
           unitId = created.rows[0]!.id;
+        }
+        if (isAdmin) {
+          asked.push({ unitId, unit: unit.name, contents: unit.contents, tiers: unit.tiers });
+          continue;
         }
         for (const tier of unit.tiers) {
           await client.query(`INSERT INTO price_tiers (unit_id, min_qty, price) VALUES ($1, $2, $3)`, [
@@ -423,6 +513,16 @@ export async function saveProduct(
             tier.price,
           ]);
         }
+      }
+
+      if (isAdmin) {
+        const request = await requestPriceChange(client, productId, userId, asked);
+        if (request) made.push({ name: draft.name, summary: request.summary });
+      } else {
+        // Pemilik mengubah harga sendiri: ajuan admin yang menunggu tidak berlaku lagi.
+        const pricesAfter = await currentPrices(client, productId);
+        const removed = pricesBefore.some((unit) => !pricesAfter.some((u) => u.unitId === unit.unitId));
+        if (removed || changedUnits(pricesBefore, pricesAfter).length > 0) await replacePending(client, productId);
       }
 
       const after = (await getProduct(client, productId))!;

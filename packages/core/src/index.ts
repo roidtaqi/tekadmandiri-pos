@@ -9,3 +9,4 @@ export * from './pricing';
 export * from './shift';
 export * from './productImport';
 export * from './productEdit';
+export * from './priceApproval';

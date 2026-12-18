@@ -1,6 +1,6 @@
 import { parseAmount, parseProductGrid, type ImportParseResult } from '@tm/core';
 import { useEffect, useRef, useState } from 'react';
-import { api, SessionExpired } from '../api';
+import { api, SessionExpired, type WebUser } from '../api';
 import { formatRupiah } from '../format';
 import { downloadProducts, readSheet } from '../importFile';
 import { useData } from '../useData';
@@ -15,6 +15,9 @@ interface ProductRow {
   price: number | null;
   cost: number;
   stock: number;
+  /** Harga eceran dari admin yang menunggu persetujuan pemilik. */
+  pendingPrice: number | null;
+  hasPending: boolean;
 }
 
 type Filter = 'semua' | 'tanpa-harga' | 'disembunyikan';
@@ -31,6 +34,7 @@ interface ImportOutcome {
   created: number;
   updated: number;
   pricesSet: number;
+  pricesRequested: number;
   barcodeTaken: string[];
 }
 
@@ -46,7 +50,7 @@ const COLUMN_LABEL: Record<string, string> = {
 };
 
 /** Daftar barang di server dan impor dari file Excel/CSV program lama. */
-export function ProductsPage({ onExpired }: { onExpired: () => void }) {
+export function ProductsPage({ onExpired, role }: { onExpired: () => void; role: WebUser['role'] }) {
   const [typed, setTyped] = useState('');
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('semua');
@@ -98,6 +102,7 @@ export function ProductsPage({ onExpired }: { onExpired: () => void }) {
     return (
       <ProductForm
         id={form === 'baru' ? null : form}
+        role={role}
         onExpired={onExpired}
         onClose={(changed) => {
           setForm(null);
@@ -194,6 +199,7 @@ export function ProductsPage({ onExpired }: { onExpired: () => void }) {
             <PriceEditor
               key={p.id}
               product={p}
+              role={role}
               onExpired={onExpired}
               onCancel={() => setEditing(null)}
               onFullEdit={() => setForm(p.id)}
@@ -218,7 +224,12 @@ export function ProductsPage({ onExpired }: { onExpired: () => void }) {
                 </span>
               </div>
               <div className="product-side">
-                {p.price ? <b>{formatRupiah(p.price)}</b> : <span className="pill pill-amber">Belum ada harga</span>}
+                {p.price ? <b>{formatRupiah(p.price)}</b> : !p.hasPending && <span className="pill pill-amber">Belum ada harga</span>}
+                {p.hasPending && (
+                  <span className="pill pill-amber">
+                    Menunggu{p.pendingPrice ? ` ${formatRupiah(p.pendingPrice)}` : ' persetujuan'}
+                  </span>
+                )}
                 <span className="small muted">
                   {p.unit ?? '-'} · stok {p.stock.toLocaleString('id-ID')}
                 </span>
@@ -410,6 +421,12 @@ function ImportPanel({ onClose, onExpired }: { onClose: () => void; onExpired: (
             {outcome.created.toLocaleString('id-ID')} barang baru, {outcome.updated.toLocaleString('id-ID')} barang
             diperbarui{outcome.pricesSet ? `, ${outcome.pricesSet.toLocaleString('id-ID')} harga diisi` : ''}.
           </p>
+          {outcome.pricesRequested > 0 && (
+            <p className="note-amber">
+              {outcome.pricesRequested.toLocaleString('id-ID')} harga jual menunggu persetujuan pemilik. Sampai disetujui,
+              kasir tetap memakai harga lama.
+            </p>
+          )}
           <p className="muted">PC kasir mengambil daftar barang baru dalam 5 menit, selama tersambung ke server.</p>
           {outcome.barcodeTaken.length > 0 && (
             <p className="note-amber">
@@ -425,18 +442,22 @@ function ImportPanel({ onClose, onExpired }: { onClose: () => void; onExpired: (
 
 function PriceEditor({
   product,
+  role,
   onSaved,
   onCancel,
   onFullEdit,
   onExpired,
 }: {
   product: ProductRow;
+  role: WebUser['role'];
   onSaved: (product: ProductRow) => void;
   onCancel: () => void;
   onFullEdit: () => void;
   onExpired: () => void;
 }) {
-  const [price, setPrice] = useState(product.price ? String(product.price) : '');
+  const [price, setPrice] = useState(
+    product.pendingPrice ? String(product.pendingPrice) : product.price ? String(product.price) : '',
+  );
   const [cost, setCost] = useState(product.cost ? String(product.cost) : '');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -504,6 +525,17 @@ function PriceEditor({
           </span>
         </label>
       </div>
+      {role === 'ADMIN' && (
+        <p className="note-amber">
+          Harga jual yang Anda ubah menunggu persetujuan pemilik dulu. Sampai disetujui, kasir tetap memakai
+          {product.price ? ` harga lama ${formatRupiah(product.price)}` : ' harga lama'}. Modal langsung tersimpan.
+        </p>
+      )}
+      {role === 'PEMILIK' && product.hasPending && (
+        <p className="note-amber">
+          Ada ajuan harga dari admin. Bila Anda simpan di sini, harga Anda langsung berlaku dan ajuan admin dibatalkan.
+        </p>
+      )}
       {error && (
         <p className="error" role="alert">
           {error}

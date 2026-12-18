@@ -318,7 +318,7 @@ describe.skipIf(!url)('server API', () => {
         ],
       },
     });
-    expect(first.json()).toEqual({ created: 2, updated: 0, pricesSet: 1, barcodeTaken: [] });
+    expect(first.json()).toEqual({ created: 2, updated: 0, pricesSet: 1, pricesRequested: 0, barcodeTaken: [] });
 
     const second = await app.inject({
       method: 'POST',
@@ -333,7 +333,7 @@ describe.skipIf(!url)('server API', () => {
         ],
       },
     });
-    expect(second.json()).toEqual({ created: 1, updated: 2, pricesSet: 2, barcodeTaken: ['BARU (8993200664993)'] });
+    expect(second.json()).toEqual({ created: 1, updated: 2, pricesSet: 2, pricesRequested: 0, barcodeTaken: ['BARU (8993200664993)'] });
 
     const list = await app.inject({ method: 'GET', url: '/web-api/barang?q=cimory', headers: web });
     expect(list.json()).toMatchObject({
@@ -449,5 +449,156 @@ describe.skipIf(!url)('server API', () => {
 
     const categories = await app.inject({ method: 'GET', url: '/web-api/kategori', headers: web });
     expect(categories.json().categories).toContain('KOPI');
+  });
+
+  it('keeps old prices at the kasir until the owner approves an admin price change, and notifies the owner', async () => {
+    const sent: { endpoint: string; title: string; body: string }[] = [];
+    const pushApp = buildApp(db, {
+      deviceKey: KEY,
+      webDir: null,
+      push: async (target, message) => {
+        sent.push({ endpoint: target.endpoint, title: message.title, body: message.body });
+        return target.endpoint.endsWith('/hilang') ? 'gone' : 'ok';
+      },
+    });
+    const signIn = async (email: string) => {
+      const res = await pushApp.inject({ method: 'POST', url: '/web-api/masuk', payload: { email, password: 'rahasia123' } });
+      expect(res.statusCode).toBe(200);
+      return { authorization: `Bearer ${res.json().token}` };
+    };
+    const catalogPcs = async () => {
+      const res = await pushApp.inject({ method: 'GET', url: '/api/catalog', headers: auth });
+      return res.json().products.find((p: { id: string }) => p.id === productId).units[0].tiers;
+    };
+    const waitForPush = async (count: number) => {
+      for (let i = 0; i < 50 && sent.length < count; i++) await new Promise((r) => setTimeout(r, 20));
+    };
+
+    await upsertOwner(db, 'Pak Owner', 'setuju@toko.id', 'rahasia123');
+    const owner = await signIn('setuju@toko.id');
+
+    // Admin dari kasir (punya PIN) diberi akses web oleh pemilik.
+    const adminId = randomUUID();
+    await db.query(`INSERT INTO users (id, name, role, pin_hash) VALUES ($1, 'Bu Admin', 'ADMIN', 'argon2-hash')`, [adminId]);
+    const notOwner = await pushApp.inject({ method: 'GET', url: '/web-api/akun-admin', headers: { authorization: 'Bearer salah' } });
+    expect(notOwner.statusCode).toBe(401);
+    const shortPassword = await pushApp.inject({
+      method: 'POST',
+      url: '/web-api/akun-admin',
+      headers: owner,
+      payload: { userId: adminId, email: 'admin@toko.id', password: 'pendek' },
+    });
+    expect(shortPassword.json().error).toBe('Password minimal 8 huruf.');
+    const granted = await pushApp.inject({
+      method: 'POST',
+      url: '/web-api/akun-admin',
+      headers: owner,
+      payload: { userId: adminId, email: 'Admin@Toko.id', password: 'rahasia123' },
+    });
+    expect(granted.json()).toMatchObject({ id: adminId, email: 'admin@toko.id', hasPin: true });
+    const admin = await signIn('admin@toko.id');
+    expect((await pushApp.inject({ method: 'GET', url: '/web-api/akun-admin', headers: admin })).statusCode).toBe(403);
+
+    // Pemilik menyalakan notifikasi di dua HP; satu sudah dihapus dari HP-nya.
+    const key = await pushApp.inject({ method: 'GET', url: '/web-api/notifikasi/kunci', headers: owner });
+    expect(key.json().publicKey).toMatch(/^[A-Za-z0-9_-]{80,}$/);
+    for (const endpoint of ['https://web.push.apple.com/iphone', 'https://fcm.googleapis.com/hilang']) {
+      const on = await pushApp.inject({
+        method: 'POST',
+        url: '/web-api/notifikasi/nyalakan',
+        headers: owner,
+        payload: { endpoint, keys: { p256dh: 'BPk', auth: 'au' }, origin: 'https://toko.sslip.io' },
+      });
+      expect(on.statusCode).toBe(200);
+    }
+    const subject = await db.query(`SELECT subject FROM push_settings`);
+    expect(subject.rows[0].subject).toBe('https://toko.sslip.io');
+
+    // Admin mengubah harga eceran PCS: kasir tetap Rp3.500, pemilik dikabari.
+    const asked = await pushApp.inject({ method: 'POST', url: `/web-api/barang/${productId}/harga`, headers: admin, payload: { price: 3700, cost: 3000 } });
+    expect(asked.json()).toMatchObject({ price: 3500, cost: 3000, pendingPrice: 3700, hasPending: true });
+    expect(await catalogPcs()).toEqual([{ minQty: 1, price: 3500 }, { minQty: 12, price: 3300 }]);
+    await waitForPush(2);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toMatchObject({ title: 'Harga menunggu persetujuan', body: 'Bu Admin mengubah Indomie Goreng 85g: PCS Rp3.500 → Rp3.700 (+1 harga grosir)' });
+    const subs = await db.query(`SELECT endpoint FROM push_subscriptions`);
+    expect(subs.rows.map((r) => r.endpoint)).toEqual(['https://web.push.apple.com/iphone']);
+
+    // Ajuan yang sama persis tidak membuat ajuan atau notifikasi baru.
+    await pushApp.inject({ method: 'POST', url: `/web-api/barang/${productId}/harga`, headers: admin, payload: { price: 3700 } });
+    expect((await db.query(`SELECT count(*)::int AS n FROM price_change_requests`)).rows[0].n).toBe(1);
+
+    // Ajuan kedua untuk barang yang sama menggantikan yang pertama.
+    await pushApp.inject({ method: 'POST', url: `/web-api/barang/${productId}/harga`, headers: admin, payload: { price: 3800 } });
+    const pending = await pushApp.inject({ method: 'GET', url: '/web-api/persetujuan', headers: owner });
+    expect(pending.json().pending).toBe(1);
+    const request = pending.json().requests[0];
+    expect(request).toMatchObject({ name: 'Indomie Goreng 85g', requestedBy: 'Bu Admin', status: 'PENDING', cost: 3000 });
+    expect(request.next[0].tiers).toEqual([{ minQty: 1, price: 3800 }, { minQty: 12, price: 3300 }]);
+    expect(request.current[0].tiers[0]).toEqual({ minQty: 1, price: 3500 });
+
+    // Admin tidak bisa menyetujui sendiri.
+    const selfApprove = await pushApp.inject({ method: 'POST', url: '/web-api/persetujuan/setujui', headers: admin, payload: { ids: [request.id] } });
+    expect(selfApprove.statusCode).toBe(403);
+    expect(await catalogPcs()).toEqual([{ minQty: 1, price: 3500 }, { minQty: 12, price: 3300 }]);
+
+    // Pemilik menyetujui: harga baru langsung dipakai kasir.
+    const approved = await pushApp.inject({ method: 'POST', url: '/web-api/persetujuan/setujui', headers: owner, payload: { ids: [request.id] } });
+    expect(approved.json()).toEqual({ decided: 1, pending: 0 });
+    expect(await catalogPcs()).toEqual([{ minQty: 1, price: 3800 }, { minQty: 12, price: 3300 }]);
+    const again = await pushApp.inject({ method: 'POST', url: '/web-api/persetujuan/setujui', headers: owner, payload: { ids: [request.id] } });
+    expect(again.json().decided).toBe(0);
+
+    // Admin mengubah lewat formulir lengkap: nama langsung tersimpan, harga DUS menunggu, lalu ditolak.
+    const detail = (await pushApp.inject({ method: 'GET', url: `/web-api/barang/${productId}`, headers: admin })).json();
+    const draft = {
+      code: detail.code,
+      name: 'Indomie Goreng 85 g',
+      category: detail.category,
+      cost: detail.cost,
+      isActive: true,
+      units: detail.units.map((u: { name: string; contents: number; tiers: unknown[] }) =>
+        u.name === 'DUS' ? { ...u, tiers: [{ minQty: 1, price: 152000 }] } : u,
+      ),
+    };
+    const saved = await pushApp.inject({ method: 'PUT', url: `/web-api/barang/${productId}`, headers: admin, payload: draft });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json().name).toBe('Indomie Goreng 85 g');
+    expect(saved.json().units.find((u: { name: string }) => u.name === 'DUS').tiers).toEqual([{ minQty: 1, price: 150000 }]);
+    expect(saved.json().pending.next).toHaveLength(1);
+    const rejected = await pushApp.inject({ method: 'POST', url: '/web-api/persetujuan/tolak', headers: owner, payload: { ids: 'semua' } });
+    expect(rejected.json()).toEqual({ decided: 1, pending: 0 });
+    const catalog = await pushApp.inject({ method: 'GET', url: '/api/catalog', headers: auth });
+    const dus = catalog.json().products.find((p: { id: string }) => p.id === productId).units[1];
+    expect(dus.tiers).toEqual([{ minQty: 1, price: 150000 }]);
+
+    // Admin mengimpor harga: semuanya jadi ajuan; harga dari pemilik menggantikan ajuan.
+    const imported = await pushApp.inject({
+      method: 'POST',
+      url: '/web-api/barang/impor',
+      headers: admin,
+      payload: { items: [{ code: '089686010947', name: 'Indomie Goreng 85 g', unit: 'PCS', price: 3900 }, { code: 'KOPI1', name: 'KOPI', unit: 'PCS', price: 2000 }] },
+    });
+    expect(imported.json()).toMatchObject({ created: 1, updated: 1, pricesSet: 0, pricesRequested: 2 });
+    const kopi = (await pushApp.inject({ method: 'GET', url: '/web-api/barang?q=kopi1', headers: owner })).json().products[0];
+    expect(kopi).toMatchObject({ price: null, pendingPrice: 2000 });
+    await pushApp.inject({ method: 'POST', url: `/web-api/barang/${kopi.id}/harga`, headers: owner, payload: { price: 2500 } });
+    const left = await pushApp.inject({ method: 'GET', url: '/web-api/persetujuan', headers: owner });
+    expect(left.json().requests.map((r: { name: string }) => r.name)).toEqual(['Indomie Goreng 85 g']);
+    const history = await pushApp.inject({ method: 'GET', url: '/web-api/persetujuan?status=riwayat', headers: admin });
+    expect(history.json().requests.map((r: { status: string }) => r.status)).toEqual(
+      expect.arrayContaining(['APPROVED', 'REJECTED', 'REPLACED']),
+    );
+    await waitForPush(5);
+    expect(sent.at(-1)!.title).toBe('2 harga menunggu persetujuan');
+
+    const audit = await db.query(`SELECT action, approved_by FROM audit_log WHERE action IN ('APPROVE_PRICE', 'REJECT_PRICE') ORDER BY id`);
+    expect(audit.rows.map((r) => r.action)).toEqual(['APPROVE_PRICE', 'REJECT_PRICE']);
+    expect(audit.rows[0].approved_by).toBeTruthy();
+
+    // Cabut akses web admin: sesinya langsung keluar.
+    await pushApp.inject({ method: 'POST', url: `/web-api/akun-admin/${adminId}/cabut`, headers: owner });
+    expect((await pushApp.inject({ method: 'GET', url: '/web-api/saya', headers: admin })).statusCode).toBe(401);
+    await pushApp.close();
   });
 });

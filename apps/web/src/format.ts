@@ -43,3 +43,11 @@ export function minutesBetween(a: string, b: string): number {
 }
 
 export const METHOD_LABEL: Record<string, string> = { CASH: 'Tunai', QRIS: 'QRIS', TRANSFER: 'Transfer' };
+
+/** Cap waktu ISO (UTC) -> "18 Des 15.20" menurut jam HP. */
+export function stampLabel(iso: string | null): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  const pad = (v: number) => String(v).padStart(2, '0');
+  return `${date.getDate()} ${MONTHS[date.getMonth()]} ${pad(date.getHours())}.${pad(date.getMinutes())}`;
+}

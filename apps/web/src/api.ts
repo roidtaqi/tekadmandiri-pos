@@ -77,3 +77,28 @@ export interface WebUser {
   name: string;
   role: 'PEMILIK' | 'ADMIN';
 }
+
+export interface UnitPrices {
+  unitId: string;
+  unit: string;
+  contents: number;
+  tiers: { minQty: number; price: number }[];
+}
+
+/** Ajuan perubahan harga dari admin. */
+export interface ApprovalRequest {
+  id: string;
+  productId: string;
+  code: string;
+  name: string;
+  /** Modal per satuan terkecil. */
+  cost: number;
+  requestedBy: string;
+  createdAt: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'REPLACED';
+  decidedBy: string | null;
+  decidedAt: string | null;
+  next: UnitPrices[];
+  before: UnitPrices[];
+  current: UnitPrices[];
+}

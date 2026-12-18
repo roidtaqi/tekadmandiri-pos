@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { AccountError, adminAccountBody, listAdmins, revokeAdminWebLogin, saveAdminWebLogin } from './accounts';
+import { approvalMessage, decideApprovals, decideBody, listApprovals, listApprovalsQuery, pendingCount } from './approvals';
 import { LoginGuard, login, logout, sessionUser, type WebUser } from './auth';
 import { loadCatalog } from './catalog';
 import type { Db } from './db';
@@ -13,9 +15,11 @@ import {
   draftSchema,
   getProduct,
   listCategories,
+  type MadeRequest,
   ProductError,
   saveProduct,
   exportProducts, importBody, importProducts, listProducts, listQuery, priceBody, setPrice } from './products';
+import { isSubscribed, notify, subscribe, subscribeBody, unsubscribe, vapidKeys, webPushSender, type PushSender } from './push';
 import { salesOfDay, summary, type Period } from './reports';
 import { recordSale, saleSchema } from './sales';
 
@@ -26,6 +30,8 @@ export interface AppOptions {
   deviceKey?: string;
   /** Folder hasil build web pemilik. Default: apps/web/dist bila ada. */
   webDir?: string | null;
+  /** Pengirim notifikasi HP. Default: web push sungguhan. */
+  push?: PushSender;
 }
 
 declare module 'fastify' {
@@ -49,6 +55,25 @@ function sameKey(given: string, expected: string): boolean {
 export function buildApp(db: Db, options: AppOptions = {}): FastifyInstance {
   const deviceKey = options.deviceKey ?? process.env.KASIR_DEVICE_KEY ?? '';
   const app = Fastify({ logger: process.env.NODE_ENV !== 'test', bodyLimit: 10 * 1024 * 1024 });
+  const push = options.push ?? webPushSender;
+
+  /** Hanya pemilik. Mengirim 403 dan mengembalikan false untuk admin. */
+  const ownerOnly = (request: FastifyRequest, reply: FastifyReply): boolean => {
+    if (request.webUser?.role === 'PEMILIK') return true;
+    void reply.code(403).send({ error: 'Hanya pemilik yang bisa melakukan ini.' });
+    return false;
+  };
+
+  /** Setelah admin mengajukan harga: kabari HP pemilik. Tidak ditunggu, gagal pun tidak apa-apa. */
+  const tellOwner = (request: FastifyRequest, made: MadeRequest[]) => {
+    if (made.length === 0) return;
+    void pendingCount(db)
+      .then((total) => {
+        const message = approvalMessage(made, request.webUser!.name, total);
+        return message ? notify(db, push, message) : 0;
+      })
+      .catch((error: unknown) => request.log.warn({ error }, 'notifikasi persetujuan harga gagal'));
+  };
 
   // Aplikasi kasir (Tauri) memanggil dari asal yang berbeda. Tidak ada cookie;
   // izin cukup lewat kunci perangkat di header, jadi semua asal boleh.
@@ -170,7 +195,10 @@ export function buildApp(db: Db, options: AppOptions = {}): FastifyInstance {
       const row = typeof issue?.path[1] === 'number' ? ` (barang ke-${issue.path[1] + 1})` : '';
       return reply.code(400).send({ error: `Data barang tidak valid${row}.` });
     }
-    return importProducts(db, body.data, request.webUser!.id);
+    const made: MadeRequest[] = [];
+    const outcome = await importProducts(db, body.data, request.webUser!, made);
+    tellOwner(request, made);
+    return outcome;
   });
 
   app.get('/web-api/kategori', async () => ({ categories: await listCategories(db) }));
@@ -186,7 +214,10 @@ export function buildApp(db: Db, options: AppOptions = {}): FastifyInstance {
     const body = draftSchema.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: 'Isian barang tidak valid.' });
     try {
-      return await saveProduct(db, body.data, request.webUser!.id, id);
+      const made: MadeRequest[] = [];
+      const saved = await saveProduct(db, body.data, request.webUser!, id, made);
+      tellOwner(request, made);
+      return saved;
     } catch (error) {
       if (error instanceof ProductError) return reply.code(error.status).send({ error: error.message });
       throw error;
@@ -207,9 +238,102 @@ export function buildApp(db: Db, options: AppOptions = {}): FastifyInstance {
     if (!z.uuid().safeParse(id).success || !body.success) {
       return reply.code(400).send({ error: 'Harga jual harus angka rupiah lebih dari 0.' });
     }
-    const product = await setPrice(db, id, body.data, request.webUser!.id);
+    const made: MadeRequest[] = [];
+    const product = await setPrice(db, id, body.data, request.webUser!, made);
     if (!product) return reply.code(404).send({ error: 'Barang tidak ditemukan.' });
+    tellOwner(request, made);
     return product;
+  });
+
+  // ---- Persetujuan harga (pemilik memutuskan; admin hanya melihat) ----
+
+  app.get('/web-api/persetujuan', async (request, reply) => {
+    const query = listApprovalsQuery.safeParse(request.query);
+    if (!query.success) return reply.code(400).send({ error: 'Pilihan tidak dikenal.' });
+    return listApprovals(db, query.data.status);
+  });
+
+  app.get('/web-api/persetujuan/jumlah', async () => ({ pending: await pendingCount(db) }));
+
+  for (const [path, approve] of [
+    ['setujui', true],
+    ['tolak', false],
+  ] as const) {
+    app.post(`/web-api/persetujuan/${path}`, async (request, reply) => {
+      if (!ownerOnly(request, reply)) return reply;
+      const body = decideBody.safeParse(request.body);
+      if (!body.success) return reply.code(400).send({ error: 'Pilih ajuan yang mau diputuskan.' });
+      const decided = await decideApprovals(db, request.webUser!.id, approve, body.data.ids);
+      return { decided, pending: await pendingCount(db) };
+    });
+  }
+
+  // ---- Notifikasi HP (web push) ----
+
+  app.get('/web-api/notifikasi/kunci', async () => ({ publicKey: (await vapidKeys(db)).publicKey }));
+
+  app.post('/web-api/notifikasi/status', async (request, reply) => {
+    const body = z.object({ endpoint: z.string().max(1000) }).safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'Data notifikasi tidak valid.' });
+    return { subscribed: await isSubscribed(db, request.webUser!.id, body.data.endpoint) };
+  });
+
+  app.post('/web-api/notifikasi/nyalakan', async (request, reply) => {
+    const body = subscribeBody.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'Data notifikasi dari HP tidak valid.' });
+    await subscribe(db, request.webUser!.id, body.data);
+    return { ok: true };
+  });
+
+  app.post('/web-api/notifikasi/matikan', async (request, reply) => {
+    const body = z.object({ endpoint: z.string().max(1000) }).safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'Data notifikasi tidak valid.' });
+    await unsubscribe(db, request.webUser!.id, body.data.endpoint);
+    return { ok: true };
+  });
+
+  /** Kirim notifikasi percobaan ke HP sendiri, untuk memastikan notifikasi sampai. */
+  app.post('/web-api/notifikasi/tes', async (request) => {
+    const sent = await notify(
+      db,
+      push,
+      { title: 'Notifikasi menyala', body: 'Anda akan dikabari bila ada harga yang menunggu persetujuan.', url: '/#persetujuan' },
+      { userId: request.webUser!.id },
+    );
+    return { sent };
+  });
+
+  // ---- Akun admin untuk web (hanya pemilik) ----
+
+  app.get('/web-api/akun-admin', async (request, reply) => {
+    if (!ownerOnly(request, reply)) return reply;
+    return { admins: await listAdmins(db) };
+  });
+
+  app.post('/web-api/akun-admin', async (request, reply) => {
+    if (!ownerOnly(request, reply)) return reply;
+    const body = adminAccountBody.safeParse(request.body);
+    if (!body.success) {
+      const field = body.error.issues[0]?.path[0];
+      const message =
+        field === 'password' ? 'Password minimal 8 huruf.' : field === 'email' ? 'Email tidak valid.' : 'Isian akun admin tidak valid.';
+      return reply.code(400).send({ error: message });
+    }
+    try {
+      return await saveAdminWebLogin(db, body.data, request.webUser!.id);
+    } catch (error) {
+      if (error instanceof AccountError) return reply.code(error.status).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  app.post('/web-api/akun-admin/:id/cabut', async (request, reply) => {
+    if (!ownerOnly(request, reply)) return reply;
+    const { id } = request.params as { id: string };
+    if (!z.uuid().safeParse(id).success || !(await revokeAdminWebLogin(db, id, request.webUser!.id))) {
+      return reply.code(404).send({ error: 'Admin tidak ditemukan.' });
+    }
+    return { ok: true };
   });
 
   // Tampilan web pemilik (hasil build apps/web) dilayani dari server yang sama.

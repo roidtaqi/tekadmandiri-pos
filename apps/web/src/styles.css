@@ -191,6 +191,69 @@ button {
   color: var(--green);
 }
 
+.tab {
+  position: relative;
+}
+
+.tab:has(.tab-short) .tab-label {
+  display: none;
+}
+
+/* Angka merah: harga yang menunggu persetujuan. */
+.tab-badge {
+  position: absolute;
+  top: 2px;
+  left: calc(50% + 6px);
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--red);
+  color: white;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+}
+
+.pill-red {
+  background: #fee2e2;
+  color: var(--red);
+}
+
+/* Persetujuan harga */
+.change-unit {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line-soft);
+}
+
+.change-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  column-gap: 12px;
+  padding: 8px 0;
+}
+
+.change-row > .small:last-child:not(.change-prices) {
+  grid-column: 2;
+  text-align: right;
+}
+
+.change-prices {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 17px;
+  white-space: nowrap;
+}
+
+.note-card {
+  border-color: #fde68a;
+  background: #fffbeb;
+}
+
 .page {
   display: flex;
   flex-direction: column;
@@ -765,6 +828,19 @@ details summary {
     background: #f0fdf4;
   }
 
+  .tab-badge {
+    position: static;
+    margin-left: auto;
+  }
+
+  .tab:has(.tab-short) .tab-label {
+    display: inline;
+  }
+
+  .tab-short {
+    display: none;
+  }
+
   .content {
     padding-bottom: 0;
   }
@@ -797,4 +873,12 @@ details summary {
   letter-spacing: 0.12em;
   font-variant-numeric: tabular-nums;
   text-align: center;
+}
+
+.admin-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line-soft);
 }
