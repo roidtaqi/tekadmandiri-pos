@@ -109,6 +109,7 @@ describe('layar penjualan', () => {
     await user.click(screen.getByLabelText('Tambah Aqua Botol 600ml'));
     expect(screen.getByTestId('total')).toHaveTextContent('Rp8.000');
     await user.click(screen.getByLabelText('Hapus Aqua Botol 600ml'));
+    await user.click(screen.getByRole('button', { name: /Ya, hapus/ }));
     expect(screen.queryAllByTestId('cart-line')).toHaveLength(0);
   });
 
@@ -178,6 +179,20 @@ describe('layar penjualan', () => {
     expect(screen.getByText('Keranjang kosong')).toBeInTheDocument();
   });
 
+  it('adds the checked item with Enter, using the unit chosen in search', async () => {
+    const { user } = setup();
+    await user.keyboard('{F9}');
+    await user.keyboard('indomie{Enter}');
+    const dialog = screen.getByRole('dialog', { name: 'Cek Harga' });
+    expect(within(dialog).getByRole('button', { name: 'Masukkan PCS' })).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(within(dialog).getByRole('button', { name: 'Masukkan DUS' })).toHaveFocus();
+    await user.keyboard('{ArrowUp}{Enter}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getAllByTestId('cart-line')).toHaveLength(1);
+    await waitFor(() => expect(screen.getByLabelText('Scan barcode')).toHaveFocus());
+  });
+
   it('refuses to pay an empty cart', async () => {
     const { user } = setup();
     await user.keyboard('{F8}');
@@ -202,14 +217,14 @@ describe('layar penjualan', () => {
   it('asks before emptying the cart, with No as the default', async () => {
     const { user, scanCode } = setup();
     await scanCode(AQUA);
-    await user.click(screen.getByRole('button', { name: 'Hapus Semua' }));
+    await user.click(screen.getByRole('button', { name: /Hapus Semua/ }));
     const dialog = screen.getByRole('dialog', { name: 'Kosongkan keranjang?' });
-    expect(within(dialog).getByRole('button', { name: 'Tidak' })).toHaveFocus();
+    expect(within(dialog).getByRole('button', { name: /Tidak/ })).toHaveFocus();
     await user.keyboard('{Enter}');
     expect(screen.getAllByTestId('cart-line')).toHaveLength(1);
 
-    await user.click(screen.getByRole('button', { name: 'Hapus Semua' }));
-    await user.click(screen.getByRole('button', { name: 'Ya, kosongkan' }));
+    await user.click(screen.getByRole('button', { name: /Hapus Semua/ }));
+    await user.click(screen.getByRole('button', { name: /Ya, kosongkan/ }));
     expect(screen.queryAllByTestId('cart-line')).toHaveLength(0);
     await user.click(screen.getByRole('button', { name: /Batalkan/ }));
     expect(screen.getAllByTestId('cart-line')).toHaveLength(1);
@@ -220,6 +235,7 @@ describe('layar penjualan', () => {
     await scanCode(AQUA);
     await scanCode(INDOMIE);
     await user.click(screen.getByLabelText('Hapus Aqua Botol 600ml'));
+    await user.keyboard('y');
     expect(screen.getAllByTestId('cart-line')).toHaveLength(1);
     expect(screen.getByRole('status')).toHaveTextContent('Aqua Botol 600ml dihapus.');
     await user.keyboard('{Control>}z{/Control}');
@@ -233,6 +249,7 @@ describe('layar penjualan', () => {
     await user.keyboard('{Delete}');
     expect(screen.getAllByTestId('cart-line')).toHaveLength(1);
     await user.clear(scan);
+    await user.keyboard('{Delete}');
     await user.keyboard('{Delete}');
     expect(screen.queryAllByTestId('cart-line')).toHaveLength(0);
   });
@@ -312,9 +329,70 @@ describe('tanpa mouse: tombol panah', () => {
     await scanCode(INDOMIE);
     await user.click(screen.getByRole('button', { name: /Hapus Semua/ }));
     const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByRole('button', { name: 'Tidak' })).toHaveFocus();
+    expect(within(dialog).getByRole('button', { name: /Tidak/ })).toHaveFocus();
     await user.keyboard('{ArrowRight}');
     await user.keyboard('{Enter}');
     expect(screen.getByText('Keranjang kosong')).toBeInTheDocument();
+  });
+
+  it('Backspace asks first, then a second Backspace removes the selected item', async () => {
+    const { user, scanCode } = setup();
+    await scanCode(INDOMIE);
+    await scanCode(AQUA);
+    await user.keyboard('{Backspace}');
+    const dialog = screen.getByRole('dialog', { name: 'Hapus barang ini?' });
+    expect(dialog).toHaveTextContent('Aqua Botol 600ml');
+    expect(dialog).toHaveTextContent('supaya tidak ter-scan lagi');
+    // Enter tanpa sengaja (misalnya dari scanner) tidak menghapus.
+    expect(within(dialog).getByRole('button', { name: /Tidak/ })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(screen.getAllByTestId('cart-line')).toHaveLength(2);
+
+    await user.keyboard('{Backspace}');
+    await user.keyboard('{Backspace}');
+    expect(screen.getAllByTestId('cart-line')).toHaveLength(1);
+    expect(screen.getByText('Indomie Goreng 85g')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText('Scan barcode')).toHaveFocus());
+  });
+
+  it('cancels the remove warning with Esc or T', async () => {
+    const { user, scanCode } = setup();
+    await scanCode(AQUA);
+    await user.keyboard('{Backspace}');
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await user.keyboard('{Backspace}');
+    await user.keyboard('t');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getAllByTestId('cart-line')).toHaveLength(1);
+  });
+
+  it('Backspace in the scan field only edits the text', async () => {
+    const { user, scan, scanCode } = setup();
+    await scanCode(AQUA);
+    await user.type(scan, '12{Backspace}');
+    expect(scan).toHaveValue('1');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('Esc clears the scan field first, then asks to empty the cart; Y confirms', async () => {
+    const { user, scan, scanCode } = setup();
+    await scanCode(INDOMIE);
+    await scanCode(AQUA);
+    await user.type(scan, 'abc');
+    await user.keyboard('{Escape}');
+    expect(scan).toHaveValue('');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog', { name: 'Kosongkan keranjang?' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.getAllByTestId('cart-line')).toHaveLength(2);
+
+    await user.keyboard('{Escape}');
+    await user.keyboard('y');
+    expect(screen.queryAllByTestId('cart-line')).toHaveLength(0);
+    await user.keyboard('{Control>}z{/Control}');
+    expect(screen.getAllByTestId('cart-line')).toHaveLength(2);
   });
 });

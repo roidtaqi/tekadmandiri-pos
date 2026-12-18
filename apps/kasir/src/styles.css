@@ -688,6 +688,15 @@ kbd {
   font-size: 22px;
 }
 
+.confirm-message p {
+  margin: 0 0 12px;
+}
+
+.confirm-warning {
+  font-weight: 700;
+  color: var(--red);
+}
+
 .confirm-actions {
   display: flex;
   gap: 12px;
