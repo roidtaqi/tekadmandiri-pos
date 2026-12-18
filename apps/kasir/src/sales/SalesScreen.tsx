@@ -143,11 +143,12 @@ export function SalesScreen({
     setNotice({ tone: 'info', text: `${text} Salah hapus? Tekan Batalkan.`, undo: before });
   };
 
-  const changeQtyWithUndo = (key: string, delta: number) => {
-    const next = changeQty(cart, key, delta);
+  /** Kurangi satu. Bila tinggal 1, barang akan hilang dari keranjang: tanya dulu seperti Backspace. */
+  const decreaseQty = (key: string) => {
     const line = cart.lines.find((item) => item.key === key);
-    if (line && next.lines.length < cart.lines.length) removeWithUndo(next, `${line.product.name} dihapus.`);
-    else updateCart(next);
+    if (!line) return;
+    if (line.qty <= 1) askRemove(key);
+    else updateCart(changeQty(cart, key, -1));
   };
 
   /** Hapus satu baris barang: selalu lewat peringatan dulu (Backspace, Delete, atau tombol Hapus). */
@@ -345,12 +346,20 @@ export function SalesScreen({
         F10: requestCloseShift,
       };
       const scanEmpty = (scanRef.current?.value ?? '') === '';
-      // Delete, + dan - hanya untuk barang terpilih bila kasir tidak sedang mengetik di kolom scan.
+      // Backspace, Delete, + dan - (baris atas) hanya untuk barang terpilih bila kolom scan kosong.
       if (scanEmpty && selected) {
         keys.Backspace = () => askRemove(selected.key);
         keys.Delete = () => askRemove(selected.key);
         keys['+'] = () => updateCart(changeQty(cart, selected.key, 1));
-        keys['-'] = () => changeQtyWithUndo(selected.key, -1);
+        keys['-'] = () => decreaseQty(selected.key);
+      }
+      // + dan - di numpad selalu mengubah jumlah barang terpilih, walau kolom scan sedang berisi tulisan.
+      if (selected && (event.code === 'NumpadAdd' || event.code === 'NumpadSubtract')) {
+        event.preventDefault();
+        if (event.code === 'NumpadAdd') updateCart(changeQty(cart, selected.key, 1));
+        // Menahan tombol minus tidak boleh membuka peringatan hapus berulang kali.
+        else if (!(event.repeat && selected.qty <= 1)) decreaseQty(selected.key);
+        return;
       }
       if (notice?.undo && event.ctrlKey && event.key.toLowerCase() === 'z') {
         event.preventDefault();
@@ -369,7 +378,8 @@ export function SalesScreen({
       }
       const action = keys[event.key];
       // Tombol yang ditahan tidak boleh membuka peringatan berkali-kali.
-      if (action && event.repeat && (event.key === 'Escape' || event.key === 'Backspace' || event.key === 'Delete')) {
+      const removes = event.key === '-' && selected !== null && selected.qty <= 1;
+      if (action && event.repeat && (event.key === 'Escape' || event.key === 'Backspace' || event.key === 'Delete' || removes)) {
         event.preventDefault();
         return;
       }
@@ -508,7 +518,7 @@ export function SalesScreen({
                             aria-label={`Kurangi ${line.product.name}`}
                             onClick={(event) => {
                               event.stopPropagation();
-                              changeQtyWithUndo(line.key, -1);
+                              decreaseQty(line.key);
                             }}
                           >
                             −
@@ -558,6 +568,13 @@ export function SalesScreen({
                 })}
               </tbody>
             </table>
+          )}
+          {summary.lines.length > 0 && (
+            <p className="cart-keys">
+              <kbd>↑</kbd>
+              <kbd>↓</kbd> pilih barang · <kbd>+</kbd>
+              <kbd>−</kbd> tambah/kurangi · <kbd>Backspace</kbd> hapus · <kbd>Esc</kbd> hapus semua
+            </p>
           )}
         </section>
 

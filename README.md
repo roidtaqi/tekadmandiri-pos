@@ -65,7 +65,7 @@ Laci dibuka otomatis bila ada pembayaran tunai.
 | Scan / ketik nama + Enter | Masukkan barang (nama membuka pencarian) |
 | F2 | Cari barang |
 | F4 | Ubah jumlah barang terpilih (atau klik angkanya) |
-| + / − | Tambah / kurangi barang terpilih |
+| + / − (numpad) | Tambah / kurangi barang terpilih (numpad tetap jalan walau kolom scan berisi; tinggal 1 lalu − = peringatan hapus) |
 | Backspace / Delete | Hapus barang terpilih (muncul peringatan; tekan Backspace lagi = hapus, Esc = batal) |
 | F6 | Tahan transaksi; saat keranjang kosong, lanjutkan yang ditahan |
 | F8 | Bayar |
