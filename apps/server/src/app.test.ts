@@ -283,10 +283,12 @@ describe.skipIf(!url)('server API', () => {
         items: [
           { code: '8993200664993', name: 'CIMORY BANANA 200ML', unit: 'BTL', price: 7500, stock: 99 },
           { code: 'BARU', name: 'BARANG BARU', unit: 'PCS', barcode: '8993200664993' },
+          // Kode sama dengan huruf kecil: barang lama yang diperbarui, bukan barang kembar.
+          { code: 'plastik k', name: 'PLASTIK KHARISMA ALL', unit: 'PAK', price: 13000 },
         ],
       },
     });
-    expect(second.json()).toEqual({ created: 1, updated: 1, pricesSet: 1, barcodeTaken: ['BARU (8993200664993)'] });
+    expect(second.json()).toEqual({ created: 1, updated: 2, pricesSet: 2, barcodeTaken: ['BARU (8993200664993)'] });
 
     const list = await app.inject({ method: 'GET', url: '/web-api/barang?q=cimory', headers: web });
     expect(list.json()).toMatchObject({
@@ -321,7 +323,9 @@ describe.skipIf(!url)('server API', () => {
     const rejected = await app.inject({ method: 'POST', url: `/web-api/barang/${baru.id}/harga`, headers: web, payload: { price: 0 } });
     expect(rejected.statusCode).toBe(400);
     const exported = await app.inject({ method: 'GET', url: '/web-api/barang/ekspor', headers: web });
-    expect(exported.json().products.map((p: { code: string }) => p.code)).toEqual(expect.arrayContaining(['PLASTIK K', '8993200664993', 'BARU']));
+    const exportedCodes = exported.json().products.map((p: { code: string }) => p.code);
+    expect(exportedCodes.filter((code: string) => code.toUpperCase() === 'PLASTIK K')).toEqual(['PLASTIK K']);
+    expect(exportedCodes).toEqual(expect.arrayContaining(['PLASTIK K', '8993200664993', 'BARU']));
     const audit = await db.query(`SELECT action FROM audit_log WHERE entity = 'product' ORDER BY id`);
     expect(audit.rows.map((row) => row.action)).toEqual(['IMPORT_PRODUCTS', 'IMPORT_PRODUCTS', 'SET_PRICE']);
 
