@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { AccountError, adminAccountBody, listAdmins, revokeAdminWebLogin, saveAdminWebLogin } from './accounts';
+import { AccountError, adminAccountBody, deleteAdmin, listAdmins, revokeAdminWebLogin, saveAdminWebLogin } from './accounts';
 import { approvalMessage, decideApprovals, decideBody, listApprovals, listApprovalsQuery, pendingCount } from './approvals';
 import { LoginGuard, login, logout, sessionUser, type WebUser } from './auth';
 import { loadCatalog } from './catalog';
@@ -344,6 +344,19 @@ export function buildApp(db: Db, options: AppOptions = {}): FastifyInstance {
     const { id } = request.params as { id: string };
     if (!z.uuid().safeParse(id).success || !(await revokeAdminWebLogin(db, id, request.webUser!.id))) {
       return reply.code(404).send({ error: 'Admin tidak ditemukan.' });
+    }
+    return { ok: true };
+  });
+
+  app.post('/web-api/akun-admin/:id/hapus', async (request, reply) => {
+    if (!ownerOnly(request, reply)) return reply;
+    const { id } = request.params as { id: string };
+    const result = z.uuid().safeParse(id).success ? await deleteAdmin(db, id, request.webUser!.id) : 'not-found';
+    if (result === 'not-found') return reply.code(404).send({ error: 'Admin tidak ditemukan.' });
+    if (result === 'last-kasir-admin') {
+      return reply.code(409).send({
+        error: 'Ini satu-satunya admin di aplikasi kasir. Tambahkan admin lain di aplikasi kasir dulu, baru hapus yang ini.',
+      });
     }
     return { ok: true };
   });

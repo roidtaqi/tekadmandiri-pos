@@ -14,6 +14,10 @@ export interface AdminAccount {
   /** Punya PIN kasir (dibuat di aplikasi kasir). */
   hasPin: boolean;
   isActive: boolean;
+  /** Terakhir masuk ke web, bila pernah. */
+  lastLogin: string | null;
+  /** Jumlah ajuan harga dari admin ini yang masih menunggu. */
+  pendingRequests: number;
 }
 
 export const adminAccountBody = z.object({
@@ -35,8 +39,11 @@ export class AccountError extends Error {
 
 export async function listAdmins(db: Db): Promise<AdminAccount[]> {
   const { rows } = await db.query<AdminAccount>(
-    `SELECT id, name, email, pin_hash IS NOT NULL AS "hasPin", is_active AS "isActive"
-     FROM users WHERE role = 'ADMIN' ORDER BY is_active DESC, name`,
+    `SELECT u.id, u.name, u.email, u.pin_hash IS NOT NULL AS "hasPin", u.is_active AS "isActive",
+       (SELECT max(s.created_at) FROM web_sessions s WHERE s.user_id = u.id) AS "lastLogin",
+       (SELECT count(*)::int FROM price_change_requests r WHERE r.requested_by = u.id AND r.status = 'PENDING')
+         AS "pendingRequests"
+     FROM users u WHERE u.role = 'ADMIN' AND u.deleted_at IS NULL ORDER BY u.is_active DESC, u.name`,
   );
   return rows;
 }
@@ -49,7 +56,7 @@ export async function saveAdminWebLogin(db: Db, body: z.infer<typeof adminAccoun
   let id = body.userId;
   if (id) {
     const updated = await db.query(
-      `UPDATE users SET email = $2, password_hash = $3 WHERE id = $1 AND role = 'ADMIN' AND is_active`,
+      `UPDATE users SET email = $2, password_hash = $3 WHERE id = $1 AND role = 'ADMIN' AND is_active AND deleted_at IS NULL`,
       [id, email, hash],
     );
     if (updated.rowCount === 0) throw new AccountError('Admin tidak ditemukan.', 404);
@@ -73,7 +80,7 @@ export async function saveAdminWebLogin(db: Db, body: z.infer<typeof adminAccoun
 /** Mencabut akses web admin: email dan password dihapus, semua sesinya keluar. PIN kasir tetap. */
 export async function revokeAdminWebLogin(db: Db, id: string, ownerId: string): Promise<boolean> {
   const updated = await db.query(
-    `UPDATE users SET email = NULL, password_hash = NULL WHERE id = $1 AND role = 'ADMIN'`,
+    `UPDATE users SET email = NULL, password_hash = NULL WHERE id = $1 AND role = 'ADMIN' AND deleted_at IS NULL`,
     [id],
   );
   if (updated.rowCount === 0) return false;
@@ -83,4 +90,33 @@ export async function revokeAdminWebLogin(db: Db, id: string, ownerId: string): 
     [ownerId, id],
   );
   return true;
+}
+
+/**
+ * Menghapus admin: tidak bisa masuk web maupun kasir (PC kasir menerima perubahan ini saat sinkron).
+ * Baris tidak dihapus supaya riwayat shift, ajuan harga, dan log audit tetap bernama.
+ * Admin kasir terakhir tidak boleh dihapus, karena PC kasir baru butuh admin.
+ */
+export async function deleteAdmin(db: Db, id: string, ownerId: string): Promise<'ok' | 'not-found' | 'last-kasir-admin'> {
+  const { rows } = await db.query<{ has_pin: boolean; others: number }>(
+    `SELECT u.pin_hash IS NOT NULL AS has_pin,
+       (SELECT count(*)::int FROM users o
+        WHERE o.role = 'ADMIN' AND o.is_active AND o.deleted_at IS NULL AND o.pin_hash IS NOT NULL AND o.id <> u.id) AS others
+     FROM users u WHERE u.id = $1 AND u.role = 'ADMIN' AND u.deleted_at IS NULL`,
+    [id],
+  );
+  const admin = rows[0];
+  if (!admin) return 'not-found';
+  if (admin.has_pin && admin.others === 0) return 'last-kasir-admin';
+  await db.query(
+    `UPDATE users SET is_active = FALSE, deleted_at = now(), email = NULL, password_hash = NULL WHERE id = $1`,
+    [id],
+  );
+  await db.query(`DELETE FROM web_sessions WHERE user_id = $1`, [id]);
+  await db.query(`DELETE FROM push_subscriptions WHERE user_id = $1`, [id]);
+  await db.query(`INSERT INTO audit_log (user_id, action, entity, entity_id) VALUES ($1, 'DELETE_ADMIN', 'user', $2)`, [
+    ownerId,
+    id,
+  ]);
+  return 'ok';
 }
