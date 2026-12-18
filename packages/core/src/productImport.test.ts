@@ -54,6 +54,35 @@ describe('impor daftar barang', () => {
     ]);
   });
 
+  it('membaca ekspor Satu Harga dari program kasir toko: kode dari KODEBARCODE, stok dan jenis diabaikan', () => {
+    const result = parseProductGrid([
+      ['TIPE', 'O', '=> PENTING JANGAN HAPUS BARIS INI'],
+      // prettier-ignore
+      ['KODEITEM', 'KODEBARCODE', 'NAMAITEM', 'JENIS', 'MEREK', 'SATUAN', 'HARGAPOKOK', 'HARGAJUAL', 'STOK', 'STOKMIN', 'TIPE', 'KETERANGAN'],
+      ['T02', 'HASPARI KU', ' KUE KACANG', 'umum', null, 'PCS', 0, 40000, 1000, 0, '1', 'KETERANGAN'],
+      ['T03', '8993175548915', ' NABATI GRAKER', 'umum', null, 'PCS', 0, 7000, 1000, 0, '1', 'KETERANGAN'],
+      ['T4575', 'T4575', 'OVALE FACIAL LOT. LEMON 100ML', 'umum', null, 'BTL', 19000, 21000, 1000, 0, '1', 'KETERANGAN'],
+      ['T3105', '8999999055721', 'WALLS CORNETTO POPCORN', 'umum', null, 'PCS', 0, 0, 1000, 0, '1', 'KETERANGAN'],
+    ]);
+    expect(result.found).toEqual(['code', 'name', 'unit', 'cost', 'price']);
+    expect(result.items).toEqual([
+      { code: 'HASPARI KU', name: 'KUE KACANG', unit: 'PCS', price: 40000 },
+      { code: '8993175548915', name: 'NABATI GRAKER', unit: 'PCS', barcode: '8993175548915', price: 7000 },
+      { code: 'T4575', name: 'OVALE FACIAL LOT. LEMON 100ML', unit: 'BTL', cost: 19000, price: 21000 },
+      { code: '8999999055721', name: 'WALLS CORNETTO POPCORN', unit: 'PCS', barcode: '8999999055721' },
+    ]);
+  });
+
+  it('membaca ekspor Satuan dari program kasir toko lewat satuan pertama', () => {
+    const result = parseProductGrid([
+      ['TIPE', 'S', '=> PENTING JANGAN HAPUS BARIS INI'],
+      // prettier-ignore
+      ['KODEITEM', 'NAMAITEM', 'JENIS', 'MEREK', 'SATUAN1', 'SATUAN2', 'BARCODE1', 'BARCODE2', 'KONVERSI1', 'HARGAPOKOK1', 'HARGAJUAL1', 'STOK'],
+      ['T69', 'CLEO MINERAL 6L', 'umum', null, 'GLN', null, 'CLEO6', null, 1, 0, 0, 1000],
+    ]);
+    expect(result.items).toEqual([{ code: 'CLEO6', name: 'CLEO MINERAL 6L', unit: 'GLN' }]);
+  });
+
   it('mengembalikan kosong bila tidak ada kolom kode dan nama', () => {
     expect(parseProductGrid([['a', 'b'], ['1', '2']]).columns).toBeNull();
   });

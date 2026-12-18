@@ -5,6 +5,8 @@
  * - Tabel biasa: satu baris judul (Kode Stock, Nama Barang, Satuan, Harga Jual, ...) lalu satu barang per baris.
  * - Laporan "DAFTAR STOCK" dari program lama: baris kategori (satu sel saja) di antara barang,
  *   baris "Total Item ...", "Dicetak: ...", "Hal : 1 dari 55", dan judul yang bisa berulang tiap halaman.
+ * - Ekspor "Satu Harga" / "Satuan" dari program kasir toko (judul KODEITEM, KODEBARCODE, NAMAITEM,
+ *   HARGAJUAL, ...). Lihat `programColumns`.
  */
 
 export type ImportCell = string | number | boolean | null | undefined;
@@ -96,6 +98,36 @@ export function parseAmount(cell: ImportCell): number | null {
   return Number(text);
 }
 
+/**
+ * File ekspor program kasir toko punya dua kode: KODEITEM (nomor urut program itu, mis. T1234) dan
+ * KODEBARCODE. Di aplikasi ini kode barang = Kode Stock lama = isi KODEBARCODE, jadi KODEBARCODE yang
+ * dipakai sebagai kode. Kolom STOK diabaikan karena hanya isian bawaan (semua 1000), dan JENIS
+ * diabaikan karena isinya "umum" semua; kategori lama di server tetap dipakai.
+ * File "Satuan" memakai SATUAN1, BARCODE1, HARGAJUAL1, dst; hanya satuan pertama yang dibaca.
+ */
+function programColumns(row: ImportCell[]): ImportColumns | null {
+  const headers = row.map((cell) => cellText(cell).toUpperCase());
+  if (!headers.includes('KODEITEM')) return null;
+  const at = (...names: string[]) => {
+    for (const name of names) {
+      const index = headers.indexOf(name);
+      if (index >= 0) return index;
+    }
+    return undefined;
+  };
+  const code = at('KODEBARCODE', 'BARCODE1');
+  const name = at('NAMAITEM');
+  if (code === undefined || name === undefined) return null;
+  const columns: ImportColumns = { code, name };
+  const unit = at('SATUAN', 'SATUAN1');
+  const cost = at('HARGAPOKOK', 'HARGAPOKOK1');
+  const price = at('HARGAJUAL', 'HARGAJUAL1');
+  if (unit !== undefined) columns.unit = unit;
+  if (cost !== undefined) columns.cost = cost;
+  if (price !== undefined) columns.price = price;
+  return columns;
+}
+
 function matchColumn(text: string): keyof ImportColumns | null {
   const header = normalizeHeader(text);
   if (!header) return null;
@@ -108,6 +140,8 @@ function matchColumn(text: string): keyof ImportColumns | null {
 /** Mencari baris judul: baris pertama yang punya kolom kode dan nama. */
 export function findHeader(grid: ImportCell[][]): { row: number; columns: ImportColumns } | null {
   for (let r = 0; r < Math.min(grid.length, 50); r += 1) {
+    const program = programColumns(grid[r]!);
+    if (program) return { row: r, columns: program };
     const found: Partial<ImportColumns> = {};
     grid[r]!.forEach((cell, c) => {
       const key = matchColumn(cellText(cell));
@@ -198,7 +232,8 @@ export function parseProductGrid(grid: ImportCell[][]): ImportParseResult {
       categories.add(category);
     }
     if (barcode) item.barcode = barcode;
-    if (cost !== null && cost >= 0) item.cost = cost;
+    // Modal 0 dianggap kosong supaya modal yang sudah diisi di server tidak tertimpa nol.
+    if (cost !== null && cost > 0) item.cost = cost;
     if (price !== null && price > 0) item.price = price;
     if (stock !== null) item.stock = stock;
     items.push(item);

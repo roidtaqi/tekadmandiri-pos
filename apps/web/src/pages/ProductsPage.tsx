@@ -307,7 +307,9 @@ function ImportPanel({ onClose, onExpired }: { onClose: () => void; onExpired: (
           <strong>1. Pilih file daftar barang</strong>
           <p className="muted">
             File Excel (.xls, .xlsx) atau CSV dari program lama. Yang dibaca: lembar pertama, kolom Kode Stock, Nama
-            Barang, Satuan, dan bila ada: Kategori, Harga Beli, Harga Jual, Stok.
+            Barang, Satuan, dan bila ada: Kategori, Harga Beli, Harga Jual, Stok. File ekspor program kasir toko
+            (judul KODEITEM, KODEBARCODE, NAMAITEM, HARGAJUAL) juga bisa; kodenya diambil dari KODEBARCODE dan kolom
+            STOK di file itu tidak dipakai.
           </p>
           <input
             ref={input}

@@ -55,8 +55,14 @@ export async function importProducts(db: Db, body: ImportBody, userId: string): 
       body.items.flatMap((item) => (item.category ? [item.category] : [])),
     );
     const outcome: ImportOutcome = { created: 0, updated: 0, pricesSet: 0, barcodeTaken: [] };
+    // Kode dicocokkan tanpa membedakan huruf besar/kecil (mis. "a20052752a" lama = "A20052752A" baru),
+    // supaya tidak muncul barang kembar. Kode lama yang dipakai.
+    const existing = await client.query<{ code: string }>(`SELECT code FROM products`);
+    const codes = new Map(existing.rows.map((row) => [row.code.toLowerCase(), row.code]));
 
     for (const item of body.items) {
+      const code = codes.get(item.code.toLowerCase()) ?? item.code;
+      codes.set(code.toLowerCase(), code);
       const product = await client.query<{ id: string; inserted: boolean }>(
         `INSERT INTO products (code, name, category_id, avg_cost, stock)
          VALUES ($1, $2, $3, COALESCE($4, 0), COALESCE($5, 0))
@@ -67,7 +73,7 @@ export async function importProducts(db: Db, body: ImportBody, userId: string): 
            is_active = TRUE,
            updated_at = now()
          RETURNING id, (xmax = 0) AS inserted`,
-        [item.code, item.name, item.category ? categories.get(item.category) : null, item.cost ?? null, item.stock ?? null],
+        [code, item.name, item.category ? categories.get(item.category) : null, item.cost ?? null, item.stock ?? null],
       );
       const { id, inserted } = product.rows[0]!;
       if (inserted) outcome.created += 1;
@@ -88,7 +94,7 @@ export async function importProducts(db: Db, body: ImportBody, userId: string): 
           [barcode],
         );
         if (owner.rows[0] && owner.rows[0].product_id !== id) {
-          outcome.barcodeTaken.push(`${item.code} (${barcode})`);
+          outcome.barcodeTaken.push(`${code} (${barcode})`);
           barcode = null;
         }
       }
