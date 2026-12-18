@@ -2,10 +2,12 @@ import { parseAmount, validateProductDraft, type ProductDraft, type UnitDraft } 
 import { useEffect, useState } from 'react';
 import { api, SessionExpired } from '../api';
 import { formatRupiah } from '../format';
+import { MinStockEditor } from './StockPage';
 
 interface ProductDetail extends ProductDraft {
   id: string;
   stock: number;
+  minStock: number;
 }
 
 interface TierForm {
@@ -95,6 +97,8 @@ export function ProductForm({
 }) {
   const [form, setForm] = useState<Form | null>(id ? null : emptyForm());
   const [stock, setStock] = useState(0);
+  const [minStock, setMinStock] = useState(0);
+  const [editMin, setEditMin] = useState(false);
   const [categories, setCategories] = useState<string[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -110,6 +114,7 @@ export function ProductForm({
       api<ProductDetail>(`barang/${id}`).then((product) => {
         setForm(toForm(product));
         setStock(product.stock);
+        setMinStock(product.minStock);
       }, fail);
     }
   }, [id]);
@@ -214,9 +219,26 @@ export function ProductForm({
             <span className="stock-value">
               {stock.toLocaleString('id-ID')} {smallest}
             </span>
-            <span className="small muted">Diubah lewat stok masuk atau opname</span>
+            <span className="small muted">Diubah lewat menu Stok: barang datang atau hitung stok</span>
           </div>
         </div>
+        {id &&
+          (editMin ? (
+            <MinStockEditor
+              productId={id}
+              current={minStock}
+              unit={smallest}
+              onExpired={onExpired}
+              onSaved={(value) => {
+                setMinStock(value);
+                setEditMin(false);
+              }}
+            />
+          ) : (
+            <button type="button" className="link-button left" onClick={() => setEditMin(true)}>
+              Batas minimum stok: {minStock > 0 ? `${minStock.toLocaleString('id-ID')} ${smallest}` : 'otomatis'} (ubah)
+            </button>
+          ))}
         <label className="check">
           <input type="checkbox" checked={form.isActive} onChange={(e) => update({ isActive: e.target.checked })} />
           Dijual di kasir

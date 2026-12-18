@@ -18,6 +18,18 @@ import {
   exportProducts, importBody, importProducts, listProducts, listQuery, priceBody, setPrice } from './products';
 import { salesOfDay, summary, type Period } from './reports';
 import { recordSale, saleSchema } from './sales';
+import {
+  countBody,
+  countStock,
+  minStockBody,
+  receiveBody,
+  receiveStock,
+  recentCounts,
+  recentReceipts,
+  reorderList,
+  setMinStock,
+  StockError,
+} from './stock';
 
 const syncBody = z.object({ sales: z.array(z.unknown()).max(500) });
 
@@ -210,6 +222,51 @@ export function buildApp(db: Db, options: AppOptions = {}): FastifyInstance {
     const product = await setPrice(db, id, body.data, request.webUser!.id);
     if (!product) return reply.code(404).send({ error: 'Barang tidak ditemukan.' });
     return product;
+  });
+
+  // ---- Stok: barang datang, hitung stok, perlu dibeli ----
+
+  const stockError = (reply: FastifyReply, error: unknown) => {
+    if (error instanceof StockError) return reply.code(error.status).send({ error: error.message });
+    throw error;
+  };
+
+  app.post('/web-api/stok/masuk', async (request, reply) => {
+    const body = receiveBody.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'Isian barang datang tidak valid. Jumlah harus angka 1 atau lebih.' });
+    try {
+      return await receiveStock(db, body.data, request.webUser!.id);
+    } catch (error) {
+      return stockError(reply, error);
+    }
+  });
+
+  app.get('/web-api/stok/masuk', async () => ({ receipts: await recentReceipts(db) }));
+
+  app.post('/web-api/stok/hitung', async (request, reply) => {
+    const body = countBody.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'Hasil hitung harus angka 0 atau lebih.' });
+    try {
+      return { results: await countStock(db, body.data, request.webUser!.id) };
+    } catch (error) {
+      return stockError(reply, error);
+    }
+  });
+
+  app.get('/web-api/stok/hitung', async () => ({ counts: await recentCounts(db) }));
+
+  app.get('/web-api/stok/beli', async () => ({ items: await reorderList(db) }));
+
+  app.post('/web-api/barang/:id/batas-stok', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const body = minStockBody.safeParse(request.body);
+    if (!z.uuid().safeParse(id).success || !body.success) {
+      return reply.code(400).send({ error: 'Batas minimum harus angka 0 atau lebih.' });
+    }
+    if (!(await setMinStock(db, id, body.data.minStock, request.webUser!.id))) {
+      return reply.code(404).send({ error: 'Barang tidak ditemukan.' });
+    }
+    return { ok: true };
   });
 
   // Tampilan web pemilik (hasil build apps/web) dilayani dari server yang sama.
