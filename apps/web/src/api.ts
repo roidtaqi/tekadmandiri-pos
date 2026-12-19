@@ -96,6 +96,8 @@ export interface ApprovalRequest {
   requestedBy: string;
   createdAt: string;
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'REPLACED';
+  /** true = harga sudah dipakai kasir; false = ajuan lama (sebelum 19 Des 2026) yang menunggu persetujuan. */
+  applied: boolean;
   decidedBy: string | null;
   decidedAt: string | null;
   next: UnitPrices[];

@@ -3,8 +3,9 @@ import { useEffect, useRef, useState } from 'react';
 import { api, SessionExpired } from '../api';
 import { clock, formatRupiah, shortDay } from '../format';
 import { useData } from '../useData';
+import { InvoiceForm } from './InvoiceForm';
 
-type Section = 'beli' | 'datang' | 'hitung';
+type Section = 'beli' | 'datang' | 'harga' | 'hitung';
 
 interface ReorderItem {
   id: string;
@@ -39,7 +40,14 @@ interface Receipt {
   note: string | null;
   totalCost: number;
   by: string | null;
-  items: { name: string; qty: number; unit: string; unitCost: number | null }[];
+  items: {
+    name: string;
+    qty: number;
+    unit: string;
+    unitCost: number | null;
+    /** Rincian hitungan faktur, bila dicatat lewat kalkulator. */
+    calc: { price: number; discounts: number[]; cut: number; ppnMode: string; ppnPercent: number; costPerBase: number } | null;
+  }[];
 }
 
 interface CountResult {
@@ -88,6 +96,7 @@ export function StockPage({ onExpired }: { onExpired: () => void }) {
             [
               ['beli', `Perlu dibeli${count !== undefined ? ` (${count.toLocaleString('id-ID')})` : ''}`],
               ['datang', 'Barang datang'],
+              ['harga', 'Hitung harga'],
               ['hitung', 'Hitung stok'],
             ] as const
           ).map(([value, label]) => (
@@ -99,6 +108,7 @@ export function StockPage({ onExpired }: { onExpired: () => void }) {
       </header>
       {section === 'beli' && <BuyList data={reorder.data?.items ?? null} error={reorder.error} reload={reorder.reload} onExpired={onExpired} />}
       {section === 'datang' && <ReceiveSection onExpired={onExpired} onSaved={reorder.reload} />}
+      {section === 'harga' && <InvoiceForm addStock={false} onExpired={onExpired} />}
       {section === 'hitung' && <CountSection onExpired={onExpired} onSaved={reorder.reload} />}
     </div>
   );
@@ -257,7 +267,7 @@ export function MinStockEditor({
 
 // ---- Cari barang untuk barang datang dan hitung stok ----
 
-function ProductPicker({ onPick, onExpired }: { onPick: (product: PickedProduct) => void; onExpired: () => void }) {
+export function ProductPicker({ onPick, onExpired }: { onPick: (product: PickedProduct) => void; onExpired: () => void }) {
   const [typed, setTyped] = useState('');
   const [results, setResults] = useState<{ id: string; name: string; code: string; unit: string | null }[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -337,127 +347,31 @@ function ProductPicker({ onPick, onExpired }: { onPick: (product: PickedProduct)
 
 // ---- Barang datang ----
 
-interface ReceiveLine {
-  product: PickedProduct;
-  unitId: string;
-  qty: string;
-  cost: string;
+/** "@ Rp124.000 -2% +PPN 11% · modal Rp3.372" untuk riwayat. */
+function calcLabel(item: Receipt['items'][number]): string {
+  if (!item.calc) return item.unitCost !== null ? `@ ${formatRupiah(item.unitCost)}` : '';
+  const { price, discounts, cut, ppnMode, ppnPercent, costPerBase } = item.calc;
+  const parts = [`@ ${formatRupiah(price)}`];
+  if (discounts.length > 0) parts.push(`-${discounts.map((d) => d.toLocaleString('id-ID')).join('% -')}%`);
+  if (cut > 0) parts.push(`-${formatRupiah(cut)}`);
+  if (ppnMode === 'PPN_EXCLUDED') parts.push(`+PPN ${ppnPercent.toLocaleString('id-ID')}%`);
+  if (ppnMode === 'PPN_INCLUDED') parts.push('termasuk PPN');
+  return `${parts.join(' ')} · modal ${formatRupiah(costPerBase)}`;
 }
 
 function ReceiveSection({ onExpired, onSaved }: { onExpired: () => void; onSaved: () => void }) {
-  const [supplier, setSupplier] = useState('');
-  const [lines, setLines] = useState<ReceiveLine[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const history = useData('barang-datang', () => api<{ receipts: Receipt[] }>('stok/masuk'), onExpired);
-
-  const update = (index: number, patch: Partial<ReceiveLine>) =>
-    setLines(lines.map((line, i) => (i === index ? { ...line, ...patch } : line)));
-
-  const add = (product: PickedProduct) => {
-    setDone(null);
-    // Barang yang sudah ada di daftar tidak ditambah dua kali.
-    if (lines.some((line) => line.product.id === product.id)) return;
-    const biggest = [...product.units].sort((a, b) => b.contents - a.contents)[0]!;
-    setLines([{ product, unitId: biggest.id!, qty: '', cost: '' }, ...lines]);
-  };
-
-  const total = lines.reduce((sum, line) => sum + (parseAmount(line.qty) ?? 0) * (parseAmount(line.cost) ?? 0), 0);
-
-  const save = async () => {
-    const problems = lines.filter((line) => !parseAmount(line.qty));
-    if (problems.length > 0) {
-      setError(`Isi jumlah untuk ${problems[0]!.product.name}.`);
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      const items = lines.map((line) => {
-        const cost = line.cost.trim() ? parseAmount(line.cost) : null;
-        return { productId: line.product.id, unitId: line.unitId, qty: parseAmount(line.qty)!, ...(cost !== null ? { unitCost: cost } : {}) };
-      });
-      const saved = await api<{ items: number }>('stok/masuk', {
-        method: 'POST',
-        body: JSON.stringify({ supplier: supplier.trim() || undefined, items }),
-      });
-      setDone(`Tersimpan. Stok ${saved.items} barang bertambah.`);
-      setLines([]);
-      setSupplier('');
-      history.reload();
-      onSaved();
-    } catch (err) {
-      if (err instanceof SessionExpired) onExpired();
-      else setError(message(err));
-    } finally {
-      setBusy(false);
-    }
-  };
 
   return (
     <>
-      <section className="card form-card">
-        <h2>Catat barang datang</h2>
-        <label className="field">
-          Dari (pemasok)
-          <input value={supplier} onChange={(e) => setSupplier(e.target.value)} placeholder="Boleh kosong" />
-        </label>
-        <ProductPicker onPick={add} onExpired={onExpired} />
-        {done && <p className="good">{done}</p>}
-        {lines.map((line, index) => {
-          const unit = line.product.units.find((u) => u.id === line.unitId)!;
-          const now = line.product.cost * unit.contents;
-          return (
-            <div key={line.product.id} className="price-editor">
-              <div className="row-head">
-                <strong>{line.product.name}</strong>
-                <button type="button" className="link-button danger" onClick={() => setLines(lines.filter((_, i) => i !== index))}>
-                  Hapus
-                </button>
-              </div>
-              <div className="price-fields">
-                <label className="field">
-                  Jumlah
-                  <input inputMode="numeric" value={line.qty} autoFocus onChange={(e) => update(index, { qty: e.target.value })} />
-                </label>
-                <label className="field">
-                  Satuan
-                  <select value={line.unitId} onChange={(e) => update(index, { unitId: e.target.value })}>
-                    {line.product.units.map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.name}
-                        {u.contents > 1 ? ` (isi ${u.contents})` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <label className="field">
-                Harga beli per {unit.name}
-                <input inputMode="numeric" value={line.cost} placeholder="Boleh kosong" onChange={(e) => update(index, { cost: e.target.value })} />
-                <span className="small muted">
-                  {now > 0 ? `Modal sekarang ${formatRupiah(now)} per ${unit.name}. ` : ''}Diisi = modal rata-rata ikut diperbarui.
-                </span>
-              </label>
-            </div>
-          );
-        })}
-        {error && <p className="error">{error}</p>}
-        {lines.length > 0 && (
-          <>
-            {total > 0 && (
-              <div className="row">
-                <span>Total harga beli</span>
-                <b>{formatRupiah(total)}</b>
-              </div>
-            )}
-            <button type="button" className="btn btn-green" disabled={busy} onClick={() => void save()}>
-              Simpan barang datang ({lines.length})
-            </button>
-          </>
-        )}
-      </section>
+      <InvoiceForm
+        addStock
+        onExpired={onExpired}
+        onSaved={() => {
+          history.reload();
+          onSaved();
+        }}
+      />
 
       <section className="card list">
         <h2>Riwayat barang datang</h2>
@@ -480,7 +394,7 @@ function ReceiveSection({ onExpired, onSaved }: { onExpired: () => void; onSaved
                   <span>
                     {item.name} · {item.qty} {item.unit}
                   </span>
-                  <span className="small muted">{item.unitCost !== null ? `@ ${formatRupiah(item.unitCost)}` : ''}</span>
+                  <span className="small muted">{calcLabel(item)}</span>
                 </div>
               ))}
             </div>

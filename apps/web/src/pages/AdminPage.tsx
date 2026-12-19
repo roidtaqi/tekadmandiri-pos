@@ -72,8 +72,8 @@ export function AdminPage({ onExpired }: { onExpired: () => void }) {
       )}
       {error && <p className="error">{error}</p>}
       <p className="muted small">
-        Admin bisa mengubah barang dan harga dari HP atau laptop. Harga jual yang diubah admin menunggu persetujuan Anda
-        dulu. Ketuk admin untuk mengatur atau menghapusnya.
+        Admin bisa mengubah barang dan harga dari HP atau laptop. Harga jual dari admin langsung dipakai kasir; Anda
+        dikabari dan bisa mengembalikan harga lama di menu Harga dari Admin. Ketuk admin untuk mengatur atau menghapusnya.
       </p>
       <section className="card list">
         {admins === null && !error && <p className="muted">Memuat...</p>}
@@ -178,7 +178,7 @@ function AdminDetail({
           <b>{admin.lastLogin ? stampLabel(admin.lastLogin) : 'Belum pernah'}</b>
         </div>
         <div className="row">
-          <span className="muted">Harga menunggu persetujuan</span>
+          <span className="muted">Perubahan harga belum dicek</span>
           <b>{admin.pendingRequests}</b>
         </div>
       </section>

@@ -31,7 +31,8 @@ describe.skipIf(!url)('server API', () => {
   });
 
   beforeEach(async () => {
-    await db.query('TRUNCATE stock_receipts, kasir_pairing_codes, kasir_pcs, web_sessions, sales, cash_movements, shifts, users, stock_movements, price_tiers, product_units, products, categories CASCADE');
+    await db.query('TRUNCATE stock_receipts, profit_rules, price_change_requests, kasir_pairing_codes, kasir_pcs, web_sessions, sales, cash_movements, shifts, users, stock_movements, price_tiers, product_units, products, categories CASCADE');
+    await db.query('UPDATE pricing_settings SET rounding = 500, ppn_percent = 11');
     const category = await db.query<{ id: string }>(`INSERT INTO categories (name) VALUES ('Mi Instan') RETURNING id`);
     const product = await db.query<{ id: string }>(
       `INSERT INTO products (code, name, category_id, stock, avg_cost) VALUES ('089686010947', 'Indomie Goreng 85g', $1, 480, 2900) RETURNING id`,
@@ -467,7 +468,7 @@ describe.skipIf(!url)('server API', () => {
     expect(categories.json().categories).toContain('KOPI');
   });
 
-  it('keeps old prices at the kasir until the owner approves an admin price change, and notifies the owner', async () => {
+  it('applies admin price changes at once, notifies the owner, and lets the owner revert', async () => {
     const sent: { endpoint: string; title: string; body: string }[] = [];
     const pushApp = buildApp(db, {
       deviceKey: KEY,
@@ -530,42 +531,42 @@ describe.skipIf(!url)('server API', () => {
     const subject = await db.query(`SELECT subject FROM push_settings`);
     expect(subject.rows[0].subject).toBe('https://toko.sslip.io');
 
-    // Admin mengubah harga eceran PCS: kasir tetap Rp3.500, pemilik dikabari.
+    // Admin mengubah harga eceran PCS: kasir langsung Rp3.700, pemilik dikabari.
     const asked = await pushApp.inject({ method: 'POST', url: `/web-api/barang/${productId}/harga`, headers: admin, payload: { price: 3700, cost: 3000 } });
-    expect(asked.json()).toMatchObject({ price: 3500, cost: 3000, pendingPrice: 3700, hasPending: true });
-    expect(await catalogPcs()).toEqual([{ minQty: 1, price: 3500 }, { minQty: 12, price: 3300 }]);
+    expect(asked.json()).toMatchObject({ price: 3700, cost: 3000, pendingPrice: null, hasPending: false });
+    expect(await catalogPcs()).toEqual([{ minQty: 1, price: 3700 }, { minQty: 12, price: 3300 }]);
     await waitForPush(2);
     expect(sent).toHaveLength(2);
-    expect(sent[0]).toMatchObject({ title: 'Harga menunggu persetujuan', body: 'Bu Admin mengubah Indomie Goreng 85g: PCS Rp3.500 → Rp3.700 (+1 harga grosir)' });
+    expect(sent[0]).toMatchObject({ title: 'Harga diubah admin', body: 'Bu Admin mengubah Indomie Goreng 85g: PCS Rp3.500 → Rp3.700 (+1 harga grosir)' });
     const subs = await db.query(`SELECT endpoint FROM push_subscriptions`);
     expect(subs.rows.map((r) => r.endpoint)).toEqual(['https://web.push.apple.com/iphone']);
 
-    // Ajuan yang sama persis tidak membuat ajuan atau notifikasi baru.
+    // Harga yang sama persis tidak membuat catatan atau notifikasi baru.
     await pushApp.inject({ method: 'POST', url: `/web-api/barang/${productId}/harga`, headers: admin, payload: { price: 3700 } });
     expect((await db.query(`SELECT count(*)::int AS n FROM price_change_requests`)).rows[0].n).toBe(1);
 
-    // Ajuan kedua untuk barang yang sama menggantikan yang pertama.
+    // Perubahan kedua sebelum dicek digabung: harga lama tetap Rp3.500 (yang terakhir dilihat pemilik).
     await pushApp.inject({ method: 'POST', url: `/web-api/barang/${productId}/harga`, headers: admin, payload: { price: 3800 } });
+    expect(await catalogPcs()).toEqual([{ minQty: 1, price: 3800 }, { minQty: 12, price: 3300 }]);
     const pending = await pushApp.inject({ method: 'GET', url: '/web-api/persetujuan', headers: owner });
     expect(pending.json().pending).toBe(1);
     const request = pending.json().requests[0];
     expect(request).toMatchObject({ name: 'Indomie Goreng 85g', requestedBy: 'Bu Admin', status: 'PENDING', cost: 3000 });
     expect(request.next[0].tiers).toEqual([{ minQty: 1, price: 3800 }, { minQty: 12, price: 3300 }]);
-    expect(request.current[0].tiers[0]).toEqual({ minQty: 1, price: 3500 });
+    expect(request.before[0].tiers[0]).toEqual({ minQty: 1, price: 3500 });
 
-    // Admin tidak bisa menyetujui sendiri.
+    // Admin tidak bisa menandai sendiri.
     const selfApprove = await pushApp.inject({ method: 'POST', url: '/web-api/persetujuan/setujui', headers: admin, payload: { ids: [request.id] } });
     expect(selfApprove.statusCode).toBe(403);
-    expect(await catalogPcs()).toEqual([{ minQty: 1, price: 3500 }, { minQty: 12, price: 3300 }]);
 
-    // Pemilik menyetujui: harga baru langsung dipakai kasir.
+    // Pemilik menekan Oke: harga tetap, catatan selesai.
     const approved = await pushApp.inject({ method: 'POST', url: '/web-api/persetujuan/setujui', headers: owner, payload: { ids: [request.id] } });
     expect(approved.json()).toEqual({ decided: 1, pending: 0 });
     expect(await catalogPcs()).toEqual([{ minQty: 1, price: 3800 }, { minQty: 12, price: 3300 }]);
     const again = await pushApp.inject({ method: 'POST', url: '/web-api/persetujuan/setujui', headers: owner, payload: { ids: [request.id] } });
     expect(again.json().decided).toBe(0);
 
-    // Admin mengubah lewat formulir lengkap: nama langsung tersimpan, harga DUS menunggu, lalu ditolak.
+    // Admin mengubah harga DUS lewat formulir lengkap: langsung berlaku, lalu pemilik mengembalikan.
     const detail = (await pushApp.inject({ method: 'GET', url: `/web-api/barang/${productId}`, headers: admin })).json();
     const draft = {
       code: detail.code,
@@ -580,24 +581,24 @@ describe.skipIf(!url)('server API', () => {
     const saved = await pushApp.inject({ method: 'PUT', url: `/web-api/barang/${productId}`, headers: admin, payload: draft });
     expect(saved.statusCode).toBe(200);
     expect(saved.json().name).toBe('Indomie Goreng 85 g');
-    expect(saved.json().units.find((u: { name: string }) => u.name === 'DUS').tiers).toEqual([{ minQty: 1, price: 150000 }]);
-    expect(saved.json().pending.next).toHaveLength(1);
-    const rejected = await pushApp.inject({ method: 'POST', url: '/web-api/persetujuan/tolak', headers: owner, payload: { ids: 'semua' } });
-    expect(rejected.json()).toEqual({ decided: 1, pending: 0 });
+    expect(saved.json().units.find((u: { name: string }) => u.name === 'DUS').tiers).toEqual([{ minQty: 1, price: 152000 }]);
+    expect(saved.json().pending).toBeUndefined();
+    const reverted = await pushApp.inject({ method: 'POST', url: '/web-api/persetujuan/tolak', headers: owner, payload: { ids: 'semua' } });
+    expect(reverted.json()).toEqual({ decided: 1, pending: 0 });
     const catalog = await pushApp.inject({ method: 'GET', url: '/api/catalog', headers: auth });
     const dus = catalog.json().products.find((p: { id: string }) => p.id === productId).units[1];
     expect(dus.tiers).toEqual([{ minQty: 1, price: 150000 }]);
 
-    // Admin mengimpor harga: semuanya jadi ajuan; harga dari pemilik menggantikan ajuan.
+    // Admin mengimpor harga: langsung berlaku; harga dari pemilik menggantikan catatan.
     const imported = await pushApp.inject({
       method: 'POST',
       url: '/web-api/barang/impor',
       headers: admin,
       payload: { items: [{ code: '089686010947', name: 'Indomie Goreng 85 g', unit: 'PCS', price: 3900 }, { code: 'KOPI1', name: 'KOPI', unit: 'PCS', price: 2000 }] },
     });
-    expect(imported.json()).toMatchObject({ created: 1, updated: 1, pricesSet: 0, pricesRequested: 2 });
+    expect(imported.json()).toMatchObject({ created: 1, updated: 1, pricesSet: 2, pricesRequested: 0 });
     const kopi = (await pushApp.inject({ method: 'GET', url: '/web-api/barang?q=kopi1', headers: owner })).json().products[0];
-    expect(kopi).toMatchObject({ price: null, pendingPrice: 2000 });
+    expect(kopi).toMatchObject({ price: 2000, pendingPrice: null });
     await pushApp.inject({ method: 'POST', url: `/web-api/barang/${kopi.id}/harga`, headers: owner, payload: { price: 2500 } });
     const left = await pushApp.inject({ method: 'GET', url: '/web-api/persetujuan', headers: owner });
     expect(left.json().requests.map((r: { name: string }) => r.name)).toEqual(['Indomie Goreng 85 g']);
@@ -606,10 +607,22 @@ describe.skipIf(!url)('server API', () => {
       expect.arrayContaining(['APPROVED', 'REJECTED', 'REPLACED']),
     );
     await waitForPush(5);
-    expect(sent.at(-1)!.title).toBe('2 harga menunggu persetujuan');
+    expect(sent.at(-1)!.title).toBe('2 harga diubah admin, belum dicek');
 
-    const audit = await db.query(`SELECT action, approved_by FROM audit_log WHERE action IN ('APPROVE_PRICE', 'REJECT_PRICE') ORDER BY id`);
-    expect(audit.rows.map((r) => r.action)).toEqual(['APPROVE_PRICE', 'REJECT_PRICE']);
+    // Ajuan lama dari sebelum aturan baru (belum diterapkan): baru dipakai saat pemilik Oke.
+    await db.query(`UPDATE price_change_requests SET status = 'APPROVED' WHERE status = 'PENDING'`);
+    const pcsUnit = detail.units.find((u: { name: string }) => u.name === 'PCS');
+    await db.query(
+      `INSERT INTO price_change_requests (product_id, requested_by, new_prices, old_prices, applied) VALUES ($1, $2, $3, $4, FALSE)`,
+      [productId, adminId, JSON.stringify([{ unitId: pcsUnit.id, unit: 'PCS', contents: 1, tiers: [{ minQty: 1, price: 4000 }] }]), JSON.stringify([])],
+    );
+    const legacy = (await pushApp.inject({ method: 'GET', url: '/web-api/barang?q=indomie', headers: owner })).json().products[0];
+    expect(legacy).toMatchObject({ price: 3900, pendingPrice: 4000, hasPending: true });
+    await pushApp.inject({ method: 'POST', url: '/web-api/persetujuan/setujui', headers: owner, payload: { ids: 'semua' } });
+    expect((await catalogPcs())[0]).toEqual({ minQty: 1, price: 4000 });
+
+    const audit = await db.query(`SELECT action, approved_by FROM audit_log WHERE action IN ('APPROVE_PRICE', 'REVERT_PRICE') ORDER BY id`);
+    expect(audit.rows.map((r) => r.action)).toEqual(['APPROVE_PRICE', 'REVERT_PRICE', 'APPROVE_PRICE']);
     expect(audit.rows[0].approved_by).toBeTruthy();
 
     // Cabut akses web admin: sesinya langsung keluar.
@@ -670,6 +683,89 @@ describe.skipIf(!url)('server API', () => {
     const bad = await app.inject({ method: 'POST', url: '/web-api/stok/masuk', headers: web,
       payload: { items: [{ productId, unitId: randomUUID(), qty: 1 }] } });
     expect(bad.statusCode).toBe(400);
+  });
+
+  it('saves profit rules and an invoice with stock in and new selling prices', async () => {
+    await upsertOwner(db, 'Pak Owner', 'faktur@toko.id', 'rahasia123');
+    const signIn = async (email: string) => {
+      const res = await app.inject({ method: 'POST', url: '/web-api/masuk', payload: { email, password: 'rahasia123' } });
+      return { authorization: `Bearer ${res.json().token}` };
+    };
+    const owner = await signIn('faktur@toko.id');
+    const units = (await db.query<{ id: string; name: string }>(`SELECT id, name FROM product_units WHERE product_id = $1`, [productId])).rows;
+    const pcs = units.find((u) => u.name === 'PCS')!.id;
+    const dus = units.find((u) => u.name === 'DUS')!.id;
+
+    // Pengaturan bawaan dan aturan untung.
+    const setup = await app.inject({ method: 'GET', url: '/web-api/harga/kalkulator', headers: owner });
+    expect(setup.json()).toMatchObject({ rounding: 500, ppnPercent: 11, rules: [] });
+    await app.inject({ method: 'POST', url: '/web-api/harga/untung', headers: owner, payload: { kind: 'DEFAULT', percent: 20 } });
+    await app.inject({ method: 'POST', url: '/web-api/harga/untung', headers: owner, payload: { kind: 'CATEGORY', ref: 'Mi Instan', percent: 12.5 } });
+    await app.inject({ method: 'POST', url: '/web-api/harga/untung', headers: owner, payload: { kind: 'SUPPLIER', ref: ' PT  Puji Surya ', percent: 16 } });
+    await app.inject({ method: 'POST', url: '/web-api/harga/untung', headers: owner, payload: { kind: 'PRODUCT', ref: productId, percent: 25 } });
+    const removed = await app.inject({ method: 'POST', url: '/web-api/harga/untung', headers: owner, payload: { kind: 'PRODUCT', ref: productId, percent: null } });
+    expect(removed.json().rules).toEqual([
+      { kind: 'CATEGORY', ref: 'Mi Instan', percent: 12.5, label: 'Mi Instan' },
+      { kind: 'DEFAULT', ref: null, percent: 20, label: null },
+      { kind: 'SUPPLIER', ref: 'pt puji surya', percent: 16, label: 'PT Puji Surya' },
+    ]);
+    const badCategory = await app.inject({ method: 'POST', url: '/web-api/harga/untung', headers: owner, payload: { kind: 'CATEGORY', ref: 'Tidak Ada', percent: 10 } });
+    expect(badCategory.statusCode).toBe(400);
+    const settings = await app.inject({ method: 'POST', url: '/web-api/harga/pengaturan', headers: owner, payload: { rounding: 1000, ppnPercent: 11 } });
+    expect(settings.json().rounding).toBe(1000);
+
+    // Pemilik menyimpan faktur: 2 DUS @124.000, diskon 2%, PPN 11% belum termasuk; harga baru langsung berlaku.
+    const saved = await app.inject({
+      method: 'POST',
+      url: '/web-api/harga/faktur',
+      headers: owner,
+      payload: {
+        supplier: 'PT Puji Surya',
+        addStock: true,
+        ppnMode: 'PPN_EXCLUDED',
+        ppnPercent: 11,
+        items: [{ productId, unitId: dus, qty: 2, price: 124000, discounts: [2], cut: 0, prices: [{ unitId: pcs, price: 4000 }, { unitId: dus, price: 150000 }] }],
+      },
+    });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json()).toMatchObject({ items: 1, pricesChanged: 1 });
+    const product = (await db.query(`SELECT stock, avg_cost FROM products WHERE id = $1`, [productId])).rows[0];
+    // Modal per PCS faktur = 124.000 x 2 x 0,98 x 1,11 / 80 = 3.372; rata-rata dengan 480 PCS lama @2.900.
+    expect(product).toEqual({ stock: 560, avg_cost: 2967 });
+    const catalog = await app.inject({ method: 'GET', url: '/api/catalog', headers: auth });
+    expect(catalog.json().products.find((p: { id: string }) => p.id === productId).units[0].tiers).toEqual([
+      { minQty: 1, price: 4000 },
+      { minQty: 12, price: 3300 },
+    ]);
+    const receipts = await app.inject({ method: 'GET', url: '/web-api/stok/masuk', headers: owner });
+    expect(receipts.json().receipts[0].items[0]).toMatchObject({ qty: 2, unit: 'DUS', unitCost: 134887, calc: { discounts: [2], costPerBase: 3372 } });
+    expect((await db.query(`SELECT count(*)::int AS n FROM price_change_requests`)).rows[0].n).toBe(0);
+
+    // Admin hanya menghitung harga (tanpa stok): harga langsung berlaku, dicatat untuk dicek pemilik.
+    const adminId = randomUUID();
+    await db.query(`INSERT INTO users (id, name, role) VALUES ($1, 'Bu Admin', 'ADMIN')`, [adminId]);
+    await app.inject({ method: 'POST', url: '/web-api/akun-admin', headers: owner, payload: { userId: adminId, email: 'adm@toko.id', password: 'rahasia123' } });
+    const admin = await signIn('adm@toko.id');
+    const onlyPrice = await app.inject({
+      method: 'POST',
+      url: '/web-api/harga/faktur',
+      headers: admin,
+      payload: { addStock: false, ppnMode: 'NO_PPN', ppnPercent: 0, items: [{ productId, unitId: pcs, qty: 1, price: 3000, discounts: [], cut: 0, prices: [{ unitId: pcs, price: 3800 }] }] },
+    });
+    expect(onlyPrice.json()).toEqual({ receiptId: null, items: 1, pricesChanged: 1 });
+    expect((await db.query(`SELECT stock FROM products WHERE id = $1`, [productId])).rows[0].stock).toBe(560);
+    const checks = await app.inject({ method: 'GET', url: '/web-api/persetujuan', headers: owner });
+    expect(checks.json().requests[0].before[0].tiers[0]).toEqual({ minQty: 1, price: 4000 });
+
+    // Potongan lebih besar dari harga ditolak dengan nama barangnya.
+    const tooMuch = await app.inject({
+      method: 'POST',
+      url: '/web-api/harga/faktur',
+      headers: owner,
+      payload: { addStock: true, ppnMode: 'NO_PPN', ppnPercent: 0, items: [{ productId, unitId: pcs, qty: 1, price: 3000, discounts: [], cut: 3000, prices: [] }] },
+    });
+    expect(tooMuch.statusCode).toBe(400);
+    expect(tooMuch.json().error).toContain('Indomie Goreng 85g');
   });
 
   it('lets the owner delete an admin everywhere while keeping the history', async () => {
