@@ -538,8 +538,10 @@ describe.skipIf(!url)('server API', () => {
     await waitForPush(2);
     expect(sent).toHaveLength(2);
     expect(sent[0]).toMatchObject({ title: 'Harga diubah admin', body: 'Bu Admin mengubah Indomie Goreng 85g: PCS Rp3.500 → Rp3.700 (+1 harga grosir)' });
-    const subs = await db.query(`SELECT endpoint FROM push_subscriptions`);
-    expect(subs.rows.map((r) => r.endpoint)).toEqual(['https://web.push.apple.com/iphone']);
+    // Langganan yang sudah hilang dihapus sesudah kiriman selesai, jadi tunggu sebentar.
+    const endpoints = async () => (await db.query(`SELECT endpoint FROM push_subscriptions`)).rows.map((r) => r.endpoint);
+    for (let i = 0; i < 50 && (await endpoints()).length > 1; i++) await new Promise((r) => setTimeout(r, 20));
+    expect(await endpoints()).toEqual(['https://web.push.apple.com/iphone']);
 
     // Harga yang sama persis tidak membuat catatan atau notifikasi baru.
     await pushApp.inject({ method: 'POST', url: `/web-api/barang/${productId}/harga`, headers: admin, payload: { price: 3700 } });
