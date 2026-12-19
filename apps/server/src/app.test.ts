@@ -85,6 +85,22 @@ describe.skipIf(!url)('server API', () => {
     expect(res.json()).toEqual({ ok: true });
   });
 
+  it('bumps the catalog version on price changes but not on stock changes', async () => {
+    const version = async () => (await app.inject({ method: 'GET', headers: auth, url: '/api/catalog/versi' })).json().version as number;
+    const start = await version();
+    expect((await app.inject({ method: 'GET', headers: auth, url: '/api/catalog' })).json().version).toBe(start);
+
+    // Penjualan dan barang datang hanya mengubah stok: kasir tidak perlu mengunduh ulang.
+    await db.query('UPDATE products SET stock = stock - 1, updated_at = now() WHERE id = $1', [productId]);
+    expect(await version()).toBe(start);
+
+    await db.query(`UPDATE price_tiers SET price = 3600 WHERE min_qty = 1 AND price = 3500`);
+    const afterPrice = await version();
+    expect(afterPrice).toBeGreaterThan(start);
+    await db.query(`UPDATE products SET name = 'Indomie Goreng 85 gr' WHERE id = $1`, [productId]);
+    expect(await version()).toBeGreaterThan(afterPrice);
+  });
+
   it('serves the catalog in the core Product shape without cost', async () => {
     const res = await app.inject({ method: 'GET', headers: auth, url: '/api/catalog' });
     const [product] = res.json().products;

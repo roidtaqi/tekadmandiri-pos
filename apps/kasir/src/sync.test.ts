@@ -1,7 +1,8 @@
+import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { createDemoBackend, demoProducts } from './backend/demo';
 import type { SaleRecord } from './backend';
-import { pairWithCode, pullCatalog, pullUsers, pushOnce, testConnection } from './sync';
+import { checkCatalogVersion, pairWithCode, PRICE_CHECK_EVERY_MS, pullCatalog, pullUsers, pushOnce, testConnection, useSync } from './sync';
 
 function sale(id: string): SaleRecord {
   return {
@@ -81,8 +82,69 @@ describe('kirim ke server', () => {
     const backend = await backendWithServer();
     expect(await pullCatalog(backend, (async () => json({ products: [] })) as typeof fetch)).toBeNull();
     const fresh = [{ ...demoProducts[0]!, name: 'Nama Baru' }];
-    expect(await pullCatalog(backend, (async () => json({ products: fresh })) as typeof fetch)).toEqual(fresh);
+    expect(await pullCatalog(backend, (async () => json({ products: fresh, version: 7 })) as typeof fetch)).toEqual({
+      products: fresh,
+      version: 7,
+    });
     expect(await backend.loadCatalog()).toEqual(fresh);
+    // Server lama tanpa nomor versi tetap bisa dipakai.
+    expect((await pullCatalog(backend, (async () => json({ products: fresh })) as typeof fetch))?.version).toBeNull();
+  });
+
+  it('asks the server for the catalog version number', async () => {
+    const backend = await backendWithServer();
+    const fetchFn = vi.fn(async () => json({ version: 12 }));
+    expect(await checkCatalogVersion(backend, fetchFn as typeof fetch)).toBe(12);
+    expect(fetchFn).toHaveBeenCalledWith('https://pos.contoh.id/api/catalog/versi', expect.anything());
+    expect(await checkCatalogVersion(backend, (async () => json({}, 404)) as typeof fetch)).toBeNull();
+    expect(await checkCatalogVersion(backend, (async () => { throw new TypeError('offline'); }) as typeof fetch)).toBeNull();
+  });
+
+  it('downloads the full catalog within seconds after a price change, and only then', async () => {
+    vi.useFakeTimers();
+    const backend = await backendWithServer();
+    let version = 1;
+    let price = 3500;
+    const catalogCalls: number[] = [];
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/catalog/versi')) return json({ version });
+      if (url.endsWith('/api/catalog')) {
+        catalogCalls.push(version);
+        const product = demoProducts[0]!;
+        const units = product.units.map((u, i) => (i === 0 ? { ...u, tiers: [{ minQty: 1, price }] } : u));
+        return json({ products: [{ ...product, units }], version });
+      }
+      if (url.endsWith('/api/kasir/pengguna')) return json({ users: [] });
+      return json({ stored: { users: [], shifts: [], cashMovements: [], sales: [] }, rejected: [] });
+    });
+    const onCatalog = vi.fn();
+    try {
+      renderHook(() => useSync(backend, onCatalog));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(catalogCalls).toEqual([1]);
+
+      // Tidak ada perubahan: hanya nomor versi yang ditanyakan.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(PRICE_CHECK_EVERY_MS * 3);
+      });
+      expect(catalogCalls).toEqual([1]);
+
+      // Pemilik mengubah harga: kasir mengambil daftar baru pada pengecekan berikutnya.
+      version = 2;
+      price = 3700;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(PRICE_CHECK_EVERY_MS);
+      });
+      expect(catalogCalls).toEqual([1, 2]);
+      const latest = onCatalog.mock.lastCall![0] as typeof demoProducts;
+      expect(latest[0]!.units[0]!.tiers).toEqual([{ minQty: 1, price: 3700 }]);
+    } finally {
+      fetchMock.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it('tests the connection before saving', async () => {
