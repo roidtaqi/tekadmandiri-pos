@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { AccountError, adminAccountBody, deleteAdmin, listAdmins, revokeAdminWebLogin, saveAdminWebLogin } from './accounts';
 import { approvalMessage, decideApprovals, decideBody, listApprovals, listApprovalsQuery, pendingCount } from './approvals';
 import { LoginGuard, login, logout, sessionUser, type WebUser } from './auth';
-import { loadCatalog } from './catalog';
+import { catalogVersion, loadCatalog } from './catalog';
 import type { Db } from './db';
 import { kasirSyncBody, receiveFromKasir } from './kasirSync';
 import { createPairingCode, kasirUsers, pairBody, pairWithCode } from './pairing';
@@ -114,7 +114,14 @@ export function buildApp(db: Db, options: AppOptions = {}): FastifyInstance {
     return { ok: true };
   });
 
-  app.get('/api/catalog', async () => ({ products: await loadCatalog(db), at: new Date().toISOString() }));
+  app.get('/api/catalog', async () => {
+    // Versi dibaca dulu: bila harga berubah di tengah, kasir melihat versi baru dan mengambil lagi.
+    const version = await catalogVersion(db);
+    return { products: await loadCatalog(db), version, at: new Date().toISOString() };
+  });
+
+  /** Ditanya PC kasir tiap beberapa detik; daftar lengkap hanya diambil bila nomornya berubah. */
+  app.get('/api/catalog/versi', async () => ({ version: await catalogVersion(db) }));
 
   /** Antrean lengkap dari PC kasir: akun, shift, kas keluar/masuk, transaksi. */
   app.post('/api/kasir/sync', async (request, reply) => {

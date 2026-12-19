@@ -53,3 +53,9 @@ export async function loadCatalog(db: Db): Promise<Product[]> {
     })),
   }));
 }
+
+/** Nomor versi daftar barang (lihat migrasi 008). Murah, dipanggil kasir tiap beberapa detik. */
+export async function catalogVersion(db: Db): Promise<number> {
+  const { rows } = await db.query<{ version: string }>('SELECT version FROM catalog_version');
+  return Number(rows[0]?.version ?? 0);
+}

@@ -427,7 +427,7 @@ function ImportPanel({ onClose, onExpired }: { onClose: () => void; onExpired: (
               kasir tetap memakai harga lama.
             </p>
           )}
-          <p className="muted">PC kasir mengambil daftar barang baru dalam 5 menit, selama tersambung ke server.</p>
+          <p className="muted">Harga dan barang baru sampai di PC kasir dalam sekitar 10 detik, selama tersambung ke server. Barang yang sudah di keranjang tetap memakai harga lama.</p>
           {outcome.barcodeTaken.length > 0 && (
             <p className="note-amber">
               Barcode sudah dipakai barang lain, jadi tidak disimpan: {outcome.barcodeTaken.slice(0, 20).join(', ')}

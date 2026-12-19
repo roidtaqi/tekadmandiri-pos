@@ -81,18 +81,43 @@ export async function pushOnce(backend: KasirBackend, fetchFn: Fetch = fetch): P
   return { kind: 'ok', pending };
 }
 
+/** Daftar barang dari server beserta nomor versinya (lihat checkCatalogVersion). */
+export interface PulledCatalog {
+  products: Product[];
+  /** null bila server lama belum mengirim nomor versi. */
+  version: number | null;
+}
+
 /** Mengambil daftar barang dan harga terbaru dari server. null bila tidak bisa. */
-export async function pullCatalog(backend: KasirBackend, fetchFn: Fetch = fetch): Promise<Product[] | null> {
+export async function pullCatalog(backend: KasirBackend, fetchFn: Fetch = fetch): Promise<PulledCatalog | null> {
   const settings = await backend.syncSettings();
   if (!settings.serverUrl) return null;
   try {
     const response = await call(fetchFn, `${settings.serverUrl}/api/catalog`, { headers: authHeaders(settings) });
     if (!response.ok) return null;
-    const { products } = (await response.json()) as { products: Product[] };
+    const { products, version } = (await response.json()) as { products: Product[]; version?: unknown };
     // Server belum berisi barang: tetap pakai salinan yang ada.
     if (!Array.isArray(products) || products.length === 0) return null;
     await backend.replaceCatalog(products);
-    return products;
+    return { products, version: typeof version === 'number' ? version : null };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Menanyakan nomor versi daftar barang ke server (jawaban sangat kecil).
+ * Nomor ini naik setiap kali harga, nama, barcode, atau satuan berubah.
+ * null bila server tidak bisa dihubungi atau belum mengenal nomor versi.
+ */
+export async function checkCatalogVersion(backend: KasirBackend, fetchFn: Fetch = fetch): Promise<number | null> {
+  const settings = await backend.syncSettings();
+  if (!settings.serverUrl) return null;
+  try {
+    const response = await call(fetchFn, `${settings.serverUrl}/api/catalog/versi`, { headers: authHeaders(settings) });
+    if (!response.ok) return null;
+    const { version } = (await response.json()) as { version?: unknown };
+    return typeof version === 'number' ? version : null;
   } catch {
     return null;
   }
@@ -164,11 +189,15 @@ export async function testConnection(settings: SyncSettings, fetchFn: Fetch = fe
 }
 
 const PUSH_EVERY_MS = 20_000;
+/** Seberapa sering kasir menanyakan apakah harga/barang berubah. */
+export const PRICE_CHECK_EVERY_MS = 10_000;
 const CATALOG_EVERY_MS = 5 * 60_000;
 
 /**
  * Kirim otomatis di latar belakang: tiap 20 detik dan segera setelah ada
- * transaksi baru. Daftar barang dan akun kasir diambil saat mulai dan tiap 5 menit.
+ * transaksi baru. Tiap 10 detik kasir menanyakan nomor versi daftar barang;
+ * bila harga berubah, daftar barang langsung diambil ulang. Daftar barang
+ * (termasuk stok) dan akun kasir tetap diambil lengkap saat mulai dan tiap 5 menit.
  */
 export function useSync(
   backend: KasirBackend,
@@ -201,25 +230,52 @@ export function useSync(
     }
   }, [backend]);
 
-  const refreshCatalog = useCallback(async () => {
-    const products = await pullCatalog(backend);
-    if (products) onCatalogRef.current(products);
-    if ((await pullUsers(backend)) > 0) onUsersRef.current();
+  /** Versi daftar barang yang terakhir diambil; null = belum tahu, ambil lengkap. */
+  const knownVersion = useRef<number | null>(null);
+  const pulling = useRef(false);
+
+  const pullProducts = useCallback(async () => {
+    if (pulling.current) return;
+    pulling.current = true;
+    try {
+      const pulled = await pullCatalog(backend);
+      if (!pulled) return;
+      knownVersion.current = pulled.version;
+      onCatalogRef.current(pulled.products);
+    } finally {
+      pulling.current = false;
+    }
   }, [backend]);
+
+  const refreshCatalog = useCallback(async () => {
+    await pullProducts();
+    if ((await pullUsers(backend)) > 0) onUsersRef.current();
+  }, [backend, pullProducts]);
+
+  const checkPrices = useCallback(async () => {
+    if (pulling.current) return;
+    const version = await checkCatalogVersion(backend);
+    if (version !== null && version !== knownVersion.current) await pullProducts();
+  }, [backend, pullProducts]);
 
   useEffect(() => {
     void push();
     void refreshCatalog();
     const pushTimer = window.setInterval(() => void push(), PUSH_EVERY_MS);
     const catalogTimer = window.setInterval(() => void refreshCatalog(), CATALOG_EVERY_MS);
-    const online = () => void push();
+    const priceTimer = window.setInterval(() => void checkPrices(), PRICE_CHECK_EVERY_MS);
+    const online = () => {
+      void push();
+      void checkPrices();
+    };
     window.addEventListener('online', online);
     return () => {
       window.clearInterval(pushTimer);
       window.clearInterval(catalogTimer);
+      window.clearInterval(priceTimer);
       window.removeEventListener('online', online);
     };
-  }, [push, refreshCatalog]);
+  }, [push, refreshCatalog, checkPrices]);
 
   /** Dipanggil setelah pengaturan server diubah. */
   const restart = useCallback(() => {
