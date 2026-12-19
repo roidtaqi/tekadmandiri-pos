@@ -111,3 +111,24 @@ export function summarizeCart(cart: Cart): CartSummary {
     missingPrice: lines.filter((line) => !line.hasPrice),
   };
 }
+
+export interface ScanInput {
+  /** Jumlah yang diketik sebelum tanda bintang, atau 1 bila tidak ada. */
+  qty: number;
+  /** Barcode atau nama barang sesudah tanda bintang (boleh kosong bila belum di-scan). */
+  code: string;
+  /** true bila kasir mengetik jumlah di depan, misalnya "12*". */
+  hasQty: boolean;
+}
+
+/**
+ * Membaca isi kolom scan. "12*089686010947" berarti 12 barang itu sekaligus.
+ * Tanpa bintang, jumlahnya 1. Jumlah 0 atau di atas MAX_QTY ditolak (qty 0).
+ */
+export function parseScanInput(text: string): ScanInput {
+  const trimmed = text.trim();
+  const match = /^(\d{1,5})\s*\*\s*(.*)$/.exec(trimmed);
+  if (!match) return { qty: 1, code: trimmed, hasQty: false };
+  const qty = Number(match[1]);
+  return { qty: qty >= 1 && qty <= MAX_QTY ? qty : 0, code: match[2]!.trim(), hasQty: true };
+}

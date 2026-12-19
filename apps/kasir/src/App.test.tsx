@@ -42,9 +42,10 @@ describe('alur masuk, jualan, dan tutup shift', () => {
     await screen.findByTestId('finished');
     expect(backend.sales[0]?.shiftId).toBeTruthy();
 
-    // 5. Kas keluar Rp10.000 beli galon.
-    await user.click(screen.getByRole('button', { name: 'Kas Keluar' }));
-    const out = screen.getByRole('dialog');
+    // 5. Kas keluar Rp10.000 beli galon (F7).
+    await waitFor(() => expect(scan).toHaveFocus());
+    await user.keyboard('{F7}');
+    const out = screen.getByRole('dialog', { name: 'Kas Keluar' });
     await user.type(within(out).getByLabelText('Jumlah uang keluar'), '10000');
     await user.click(within(out).getByRole('button', { name: 'Beli galon' }));
     await user.keyboard('{Enter}');

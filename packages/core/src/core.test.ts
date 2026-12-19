@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addItem, changeQty, emptyCart, removeLine, setQty, summarizeCart } from './cart';
+import { addItem, changeQty, emptyCart, parseScanInput, removeLine, setQty, summarizeCart } from './cart';
 import { aqua, indomie, noPrice } from './fixtures';
 import { formatRupiah, parseRupiah } from './money';
 import { quickCashOptions, settlePayment } from './payment';
@@ -73,6 +73,20 @@ describe('keranjang', () => {
     cart = addItem(cart, noPrice);
     expect(summarizeCart(cart).missingPrice).toHaveLength(1);
     expect(removeLine(cart, 'p-baru:0').lines).toHaveLength(0);
+  });
+});
+
+describe('jumlah sebelum scan', () => {
+  it('reads a quantity typed before the barcode', () => {
+    expect(parseScanInput('12*089686010947')).toEqual({ qty: 12, code: '089686010947', hasQty: true });
+    expect(parseScanInput(' 3 * indomie ')).toEqual({ qty: 3, code: 'indomie', hasQty: true });
+    expect(parseScanInput('089686010947')).toEqual({ qty: 1, code: '089686010947', hasQty: false });
+    expect(parseScanInput('12*')).toEqual({ qty: 12, code: '', hasQty: true });
+  });
+
+  it('rejects zero and absurd quantities', () => {
+    expect(parseScanInput('0*089686010947').qty).toBe(0);
+    expect(parseScanInput('99999*089686010947').qty).toBe(0);
   });
 });
 

@@ -425,4 +425,50 @@ describe('tanpa mouse: tombol panah', () => {
     await user.keyboard('y');
     expect(screen.queryAllByTestId('cart-line')).toHaveLength(0);
   });
+
+  it('adds a typed quantity before the scan with *', async () => {
+    const { user, scan } = setup();
+    await user.type(scan, '12*');
+    expect(screen.getByTestId('pending-qty')).toHaveTextContent('Jumlah 12');
+    await user.type(scan, `${INDOMIE}{Enter}`);
+    const line = screen.getByTestId('cart-line');
+    expect(within(line).getByText('12 PCS')).toBeInTheDocument();
+    // 12 PCS memakai harga grosir Rp3.300.
+    expect(screen.getByTestId('total')).toHaveTextContent('Rp39.600');
+  });
+
+  it('uses the typed quantity when a name is searched', async () => {
+    const { user, scan } = setup();
+    await user.type(scan, '3*aqua{Enter}');
+    await user.keyboard('{Enter}');
+    expect(within(screen.getByTestId('cart-line')).getByText('3 PCS')).toBeInTheDocument();
+  });
+
+  it('asks before adding a large typed quantity', async () => {
+    const { user, scan } = setup();
+    await user.type(scan, `60*${AQUA}{Enter}`);
+    const dialog = screen.getByRole('dialog', { name: 'Jumlahnya sudah benar?' });
+    expect(dialog).toHaveTextContent('60 PCS');
+    await user.keyboard('{Enter}');
+    expect(screen.getByText('Keranjang kosong')).toBeInTheDocument();
+    await user.type(scan, `60*${AQUA}{Enter}`);
+    await user.keyboard('y');
+    expect(within(screen.getByTestId('cart-line')).getByText('60 PCS')).toBeInTheDocument();
+  });
+
+  it('reprints the last receipt with F3, marked and without opening the drawer', async () => {
+    const { backend, user, scanCode } = setup();
+    await user.keyboard('{F3}');
+    expect(screen.getByRole('alert')).toHaveTextContent('Belum ada transaksi');
+    await scanCode(AQUA);
+    await user.keyboard('{F8}');
+    await user.type(screen.getByLabelText('Uang diterima'), '5000{Enter}');
+    await waitFor(() => expect(backend.printed).toHaveLength(1));
+    expect(receiptToText(backend.printed[0]!.lines)).not.toContain('CETAK ULANG');
+    await waitFor(() => expect(screen.getByLabelText('Scan barcode')).toHaveFocus());
+    await user.keyboard('{F3}');
+    await waitFor(() => expect(backend.printed).toHaveLength(2));
+    expect(receiptToText(backend.printed[1]!.lines)).toContain('CETAK ULANG');
+    expect(backend.printed[1]!.openDrawer).toBe(false);
+  });
 });
