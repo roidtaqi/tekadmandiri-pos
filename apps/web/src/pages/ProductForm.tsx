@@ -201,8 +201,8 @@ export function ProductForm({
 
       {role === 'ADMIN' && (
         <p className="note-amber">
-          Perubahan harga jual menunggu persetujuan pemilik; sampai itu kasir tetap memakai harga lama. Nama, satuan,
-          barcode, kategori, dan modal langsung tersimpan.
+          Semua perubahan langsung tersimpan dan harga jual baru langsung dipakai kasir. Pemilik dikabari dan bisa
+          mengembalikan harga lama.
         </p>
       )}
       {role === 'PEMILIK' && pending && (

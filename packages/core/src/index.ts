@@ -11,3 +11,4 @@ export * from './productImport';
 export * from './productEdit';
 export * from './priceApproval';
 export * from './stock';
+export * from './invoice';

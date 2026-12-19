@@ -1,4 +1,6 @@
 import { avgCostAfterReceive, reorderAdvice, SALES_WINDOW_DAYS, type ReorderAdvice, type StockUnit } from '@tm/core';
+import type { InvoiceCalc } from './pricing';
+import type pg from 'pg';
 import { z } from 'zod';
 import { withTransaction, type Db } from './db';
 import { storeTimeZone } from './reports';
@@ -47,54 +49,65 @@ export const countBody = z.object({
 
 export const minStockBody = z.object({ minStock: z.number().int().min(0).max(1_000_000) });
 
+/** Rincian hitungan faktur per barang (harga faktur, diskon, PPN), disimpan untuk riwayat. */
+export type ReceiveItem = z.infer<typeof receiveBody>['items'][number] & { calc?: unknown };
+
 /** Barang datang: stok bertambah, modal rata-rata diperbarui bila harga beli diisi. */
 export async function receiveStock(db: Db, body: z.infer<typeof receiveBody>, userId: string) {
-  return withTransaction(db, async (client) => {
-    const receipt = await client.query<{ id: string; created_at: string }>(
-      `INSERT INTO stock_receipts (supplier, note, user_id) VALUES ($1, $2, $3) RETURNING id, created_at`,
-      [body.supplier || null, body.note || null, userId],
+  return withTransaction(db, (client) => receiveWith(client, body, userId));
+}
+
+/** Sama dengan receiveStock, di dalam transaksi yang sudah berjalan (dipakai kalkulator faktur). */
+export async function receiveWith(
+  client: pg.PoolClient,
+  body: { supplier?: string; note?: string; items: ReceiveItem[] },
+  userId: string,
+) {
+  const receipt = await client.query<{ id: string; created_at: string }>(
+    `INSERT INTO stock_receipts (supplier, note, user_id) VALUES ($1, $2, $3) RETURNING id, created_at`,
+    [body.supplier || null, body.note || null, userId],
+  );
+  const receiptId = receipt.rows[0]!.id;
+  let totalCost = 0;
+  for (const item of body.items) {
+    const found = await client.query<{ name: string; stock: number; avg_cost: number; unit_name: string; contents: number }>(
+      `SELECT p.name, p.stock, p.avg_cost, u.name AS unit_name, u.contents
+       FROM products p JOIN product_units u ON u.product_id = p.id AND u.id = $2
+       WHERE p.id = $1 FOR UPDATE OF p`,
+      [item.productId, item.unitId],
     );
-    const receiptId = receipt.rows[0]!.id;
-    let totalCost = 0;
-    for (const item of body.items) {
-      const found = await client.query<{ name: string; stock: number; avg_cost: number; unit_name: string; contents: number }>(
-        `SELECT p.name, p.stock, p.avg_cost, u.name AS unit_name, u.contents
-         FROM products p JOIN product_units u ON u.product_id = p.id AND u.id = $2
-         WHERE p.id = $1 FOR UPDATE OF p`,
-        [item.productId, item.unitId],
-      );
-      const product = found.rows[0];
-      if (!product) throw new StockError('Ada barang atau satuan yang tidak ditemukan. Muat ulang halaman.');
-      const baseQty = item.qty * product.contents;
-      const cost = item.unitCost === undefined ? null : item.unitCost * item.qty;
-      const avgCost = avgCostAfterReceive(product.stock, product.avg_cost, baseQty, cost);
-      totalCost += cost ?? 0;
-      await client.query(`UPDATE products SET stock = stock + $2, avg_cost = $3, updated_at = now() WHERE id = $1`, [
-        item.productId,
-        baseQty,
-        avgCost,
-      ]);
+    const product = found.rows[0];
+    if (!product) throw new StockError('Ada barang atau satuan yang tidak ditemukan. Muat ulang halaman.');
+    const baseQty = item.qty * product.contents;
+    const cost = item.unitCost === undefined ? null : item.unitCost * item.qty;
+    const avgCost = avgCostAfterReceive(product.stock, product.avg_cost, baseQty, cost);
+    totalCost += cost ?? 0;
+    await client.query(`UPDATE products SET stock = stock + $2, avg_cost = $3, updated_at = now() WHERE id = $1`, [
+      item.productId,
+      baseQty,
+      avgCost,
+    ]);
+    await client.query(
+      `INSERT INTO stock_receipt_items (receipt_id, product_id, product_name, unit_name, unit_contents, qty, base_qty, unit_cost, calc)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [receiptId, item.productId, product.name, product.unit_name, product.contents, item.qty, baseQty, item.unitCost ?? null,
+        item.calc === undefined ? null : JSON.stringify(item.calc)],
+    );
+    await client.query(
+      `INSERT INTO stock_movements (product_id, qty_change, reason, ref_id, note, user_id)
+       VALUES ($1, $2, 'RECEIVE', $3, $4, $5)`,
+      [item.productId, baseQty, receiptId, body.supplier || null, userId],
+    );
+    if (avgCost !== product.avg_cost) {
       await client.query(
-        `INSERT INTO stock_receipt_items (receipt_id, product_id, product_name, unit_name, unit_contents, qty, base_qty, unit_cost)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [receiptId, item.productId, product.name, product.unit_name, product.contents, item.qty, baseQty, item.unitCost ?? null],
+        `INSERT INTO audit_log (user_id, action, entity, entity_id, before, after)
+         VALUES ($1, 'RECEIVE_COST', 'product', $2, $3, $4)`,
+        [userId, item.productId, { cost: product.avg_cost }, { cost: avgCost, receiptId }],
       );
-      await client.query(
-        `INSERT INTO stock_movements (product_id, qty_change, reason, ref_id, note, user_id)
-         VALUES ($1, $2, 'RECEIVE', $3, $4, $5)`,
-        [item.productId, baseQty, receiptId, body.supplier || null, userId],
-      );
-      if (avgCost !== product.avg_cost) {
-        await client.query(
-          `INSERT INTO audit_log (user_id, action, entity, entity_id, before, after)
-           VALUES ($1, 'RECEIVE_COST', 'product', $2, $3, $4)`,
-          [userId, item.productId, { cost: product.avg_cost }, { cost: avgCost, receiptId }],
-        );
-      }
     }
-    await client.query(`UPDATE stock_receipts SET total_cost = $2 WHERE id = $1`, [receiptId, totalCost]);
-    return { id: receiptId, items: body.items.length, totalCost };
-  });
+  }
+  await client.query(`UPDATE stock_receipts SET total_cost = $2 WHERE id = $1`, [receiptId, totalCost]);
+  return { id: receiptId, items: body.items.length, totalCost };
 }
 
 export interface ReceiptRow {
@@ -104,7 +117,7 @@ export interface ReceiptRow {
   note: string | null;
   totalCost: number;
   by: string | null;
-  items: { name: string; qty: number; unit: string; unitCost: number | null }[];
+  items: { name: string; qty: number; unit: string; unitCost: number | null; calc: InvoiceCalc | null }[];
 }
 
 /** Riwayat barang datang terbaru. */
@@ -113,7 +126,7 @@ export async function recentReceipts(db: Db, limit = 30): Promise<ReceiptRow[]> 
     `SELECT r.id, to_char(r.created_at AT TIME ZONE $2, 'YYYY-MM-DD"T"HH24:MI') AS "createdAt",
        r.supplier, r.note, r.total_cost AS "totalCost", u.name AS by,
        COALESCE((SELECT json_agg(json_build_object('name', i.product_name, 'qty', i.qty, 'unit', i.unit_name,
-                  'unitCost', i.unit_cost) ORDER BY i.id)
+                  'unitCost', i.unit_cost, 'calc', i.calc) ORDER BY i.id)
                  FROM stock_receipt_items i WHERE i.receipt_id = r.id), '[]'::json) AS items
      FROM stock_receipts r LEFT JOIN users u ON u.id = r.user_id
      ORDER BY r.created_at DESC LIMIT $1`,

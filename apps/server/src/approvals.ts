@@ -5,9 +5,10 @@ import { withTransaction, type Db } from './db';
 import type { PushMessage } from './push';
 
 /**
- * Persetujuan harga (PRD): harga yang diubah admin tidak langsung berlaku.
- * Ajuan disimpan di price_change_requests; kasir tetap memakai harga lama di price_tiers
- * sampai pemilik menyetujui lewat web. Harga dari pemilik sendiri langsung berlaku.
+ * Harga dari admin (Roid, 19 Des 2026): langsung berlaku di kasir. Setiap perubahan dicatat di
+ * price_change_requests (status PENDING = belum dicek pemilik) supaya pemilik dikabari dan bisa
+ * mengembalikan harga lama. Baris lama dengan applied = false berasal dari aturan sebelumnya
+ * (harga menunggu persetujuan) dan baru diterapkan saat pemilik menekan Oke.
  */
 
 type Client = pg.PoolClient | Db;
@@ -36,9 +37,11 @@ export async function replacePending(client: Client, productId: string): Promise
 }
 
 /**
- * Admin mengajukan harga baru. Hanya satuan yang harganya berbeda dari harga sekarang yang disimpan.
- * Ajuan lama untuk barang yang sama digantikan. Mengembalikan ringkasan untuk notifikasi,
- * atau null bila tidak ada harga yang berubah.
+ * Admin mengubah harga: langsung diterapkan dan dicatat untuk dicek pemilik. Hanya satuan yang
+ * harganya berbeda yang dicatat. Bila masih ada catatan yang belum dicek untuk barang ini, catatan
+ * itu digabung: "harga lama" tetap harga sebelum perubahan pertama yang belum dicek, supaya
+ * tombol Kembalikan memulihkan harga yang terakhir dilihat pemilik.
+ * Mengembalikan ringkasan untuk notifikasi, atau null bila tidak ada harga yang berubah.
  */
 export async function requestPriceChange(
   client: pg.PoolClient,
@@ -47,40 +50,43 @@ export async function requestPriceChange(
   next: UnitPrices[],
 ): Promise<{ id: string; summary: string } | null> {
   const current = await currentPrices(client, productId);
-  // Hanya satuan milik barang ini yang boleh diajukan.
+  // Hanya satuan milik barang ini yang boleh diubah.
   const changed = changedUnits(
     current,
     next.filter((unit) => current.some((c) => c.unitId === unit.unitId)),
   );
-  // Ajuan yang sama persis dengan yang sedang menunggu (misalnya admin hanya mengubah nama barang)
-  // dibiarkan, supaya pemilik tidak dikabari dua kali.
-  const waiting = await client.query<{ new_prices: UnitPrices[] }>(
-    `SELECT new_prices FROM price_change_requests WHERE product_id = $1 AND status = 'PENDING'`,
+  if (changed.length === 0) return null;
+  const waiting = await client.query<{ new_prices: UnitPrices[]; old_prices: UnitPrices[]; applied: boolean }>(
+    `SELECT new_prices, old_prices, applied FROM price_change_requests WHERE product_id = $1 AND status = 'PENDING'`,
     [productId],
   );
-  const same = waiting.rows[0]?.new_prices;
-  if (
-    same &&
-    same.length === changed.length &&
-    changed.every((unit) => same.some((s) => s.unitId === unit.unitId && sameTiers(s.tiers, unit.tiers)))
-  ) {
-    return null;
-  }
+  const previous = waiting.rows[0];
   await replacePending(client, productId);
-  if (changed.length === 0) return null;
-  const before = current.filter((c) => changed.some((unit) => unit.unitId === c.unitId));
-  const { rows } = await client.query<{ id: string }>(
-    `INSERT INTO price_change_requests (product_id, requested_by, new_prices, old_prices)
-     VALUES ($1, $2, $3, $4) RETURNING id`,
-    [productId, userId, JSON.stringify(changed), JSON.stringify(before)],
-  );
-  const id = rows[0]!.id;
+  await applyPrices(client, productId, changed);
+
+  // Satuan yang berubah sekarang ditambah satuan dari catatan sebelumnya yang belum dicek.
+  const carried = previous?.applied ? previous.new_prices.filter((p) => !changed.some((c) => c.unitId === p.unitId)) : [];
+  const afterAll = await currentPrices(client, productId);
+  const nextAll = [...changed, ...carried.map((p) => afterAll.find((c) => c.unitId === p.unitId)).filter((u) => u !== undefined)];
+  const before = nextAll
+    .map((unit) => (previous?.applied ? previous.old_prices.find((o) => o.unitId === unit.unitId) : undefined) ?? current.find((c) => c.unitId === unit.unitId))
+    .filter((u) => u !== undefined);
+  // Bila semua harga kembali sama dengan yang terakhir dilihat pemilik, tidak perlu dicek lagi.
+  const stillChanged = changedUnits(before, nextAll);
+  const changedNow = current.filter((c) => changed.some((u) => u.unitId === c.unitId));
   await client.query(
     `INSERT INTO audit_log (user_id, action, entity, entity_id, before, after)
-     VALUES ($1, 'REQUEST_PRICE', 'product', $2, $3, $4)`,
-    [userId, productId, JSON.stringify(before), JSON.stringify(changed)],
+     VALUES ($1, 'ADMIN_PRICE', 'product', $2, $3, $4)`,
+    [userId, productId, JSON.stringify(changedNow), JSON.stringify(changed)],
   );
-  return { id, summary: describePriceChange(before, changed) };
+  if (stillChanged.length === 0) return null;
+  const keptBefore = before.filter((b) => stillChanged.some((u) => u.unitId === b.unitId));
+  const { rows } = await client.query<{ id: string }>(
+    `INSERT INTO price_change_requests (product_id, requested_by, new_prices, old_prices, applied)
+     VALUES ($1, $2, $3, $4, TRUE) RETURNING id`,
+    [productId, userId, JSON.stringify(stillChanged), JSON.stringify(keptBefore)],
+  );
+  return { id: rows[0]!.id, summary: describePriceChange(changedNow, changed) };
 }
 
 export interface ApprovalRow {
@@ -92,6 +98,8 @@ export interface ApprovalRow {
   requestedBy: string;
   createdAt: string;
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'REPLACED';
+  /** true = harga sudah dipakai kasir (aturan baru); false = ajuan lama yang menunggu persetujuan. */
+  applied: boolean;
   decidedBy: string | null;
   decidedAt: string | null;
   /** Harga yang diajukan. */
@@ -108,7 +116,7 @@ export async function listApprovals(db: Db, status: 'menunggu' | 'riwayat'): Pro
     `SELECT r.id, r.product_id AS "productId", p.code, p.name, p.avg_cost AS cost,
        ru.name AS "requestedBy", r.created_at AS "createdAt", r.status,
        du.name AS "decidedBy", r.decided_at AS "decidedAt",
-       r.new_prices AS next, r.old_prices AS before
+       r.new_prices AS next, r.old_prices AS before, r.applied
      FROM price_change_requests r
      JOIN products p ON p.id = r.product_id
      JOIN users ru ON ru.id = r.requested_by
@@ -132,7 +140,7 @@ export async function pendingCount(db: Db): Promise<number> {
 }
 
 /** Menerapkan harga yang disetujui ke price_tiers. Satuan yang sudah dihapus dilewati. */
-async function applyPrices(client: pg.PoolClient, productId: string, next: UnitPrices[]): Promise<void> {
+export async function applyPrices(client: pg.PoolClient, productId: string, next: UnitPrices[]): Promise<void> {
   for (const unit of next) {
     const owned = await client.query(`SELECT 1 FROM product_units WHERE id = $1 AND product_id = $2`, [
       unit.unitId,
@@ -152,20 +160,30 @@ async function applyPrices(client: pg.PoolClient, productId: string, next: UnitP
 }
 
 /**
- * Pemilik menyetujui atau menolak ajuan. `ids` kosong = semua yang menunggu.
- * Mengembalikan jumlah ajuan yang diputuskan (yang sudah diputuskan sebelumnya dilewati).
+ * Pemilik mengecek perubahan harga. `approve` = Oke (harga admin dipakai terus);
+ * false = Kembalikan (harga lama dipulihkan). `ids` 'semua' = semua yang belum dicek.
+ * Catatan lama yang belum diterapkan (applied = false) baru diterapkan saat Oke.
+ * Mengembalikan jumlah catatan yang diputuskan (yang sudah diputuskan sebelumnya dilewati).
  */
 export async function decideApprovals(db: Db, ownerId: string, approve: boolean, ids: string[] | 'semua'): Promise<number> {
   return withTransaction(db, async (client) => {
-    const { rows } = await client.query<{ id: string; product_id: string; new_prices: UnitPrices[]; requested_by: string }>(
-      `SELECT id, product_id, new_prices, requested_by FROM price_change_requests
+    const { rows } = await client.query<{
+      id: string;
+      product_id: string;
+      new_prices: UnitPrices[];
+      old_prices: UnitPrices[];
+      requested_by: string;
+      applied: boolean;
+    }>(
+      `SELECT id, product_id, new_prices, old_prices, requested_by, applied FROM price_change_requests
        WHERE status = 'PENDING' AND ($1::uuid[] IS NULL OR id = ANY($1::uuid[]))
        ORDER BY created_at FOR UPDATE`,
       [ids === 'semua' ? null : ids],
     );
     for (const request of rows) {
-      const before = approve ? await currentPrices(client, request.product_id) : null;
-      if (approve) await applyPrices(client, request.product_id, request.new_prices);
+      const before = await currentPrices(client, request.product_id);
+      if (approve && !request.applied) await applyPrices(client, request.product_id, request.new_prices);
+      if (!approve && request.applied) await applyPrices(client, request.product_id, request.old_prices);
       await client.query(
         `UPDATE price_change_requests SET status = $2, decided_by = $3, decided_at = now() WHERE id = $1`,
         [request.id, approve ? 'APPROVED' : 'REJECTED', ownerId],
@@ -176,10 +194,10 @@ export async function decideApprovals(db: Db, ownerId: string, approve: boolean,
         [
           request.requested_by,
           ownerId,
-          approve ? 'APPROVE_PRICE' : 'REJECT_PRICE',
+          approve ? 'APPROVE_PRICE' : 'REVERT_PRICE',
           request.product_id,
-          before ? JSON.stringify(before) : null,
-          JSON.stringify(request.new_prices),
+          JSON.stringify(before),
+          JSON.stringify(await currentPrices(client, request.product_id)),
         ],
       );
     }
@@ -189,7 +207,7 @@ export async function decideApprovals(db: Db, ownerId: string, approve: boolean,
 
 export const decideBody = z.object({ ids: z.union([z.array(z.uuid()).min(1).max(20_000), z.literal('semua')]) });
 
-/** Isi notifikasi HP untuk pemilik setelah admin mengajukan harga. */
+/** Isi notifikasi HP untuk pemilik setelah admin mengubah harga. */
 export function approvalMessage(
   made: { name: string; summary: string }[],
   requestedBy: string,
@@ -199,7 +217,7 @@ export function approvalMessage(
   const first = made[0]!;
   return {
     // Notifikasi lama diganti yang baru (tag sama), jadi judul memuat jumlah semua yang menunggu.
-    title: pendingTotal <= 1 ? 'Harga menunggu persetujuan' : `${pendingTotal} harga menunggu persetujuan`,
+    title: pendingTotal <= 1 ? 'Harga diubah admin' : `${pendingTotal} harga diubah admin, belum dicek`,
     body:
       made.length === 1
         ? `${requestedBy} mengubah ${first.name}: ${first.summary}`

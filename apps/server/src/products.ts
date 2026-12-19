@@ -12,18 +12,20 @@ export interface MadeRequest {
 }
 
 /**
- * Harga eceran satuan terkecil yang sedang diajukan admin (menunggu persetujuan).
+ * Harga eceran dari ajuan admin lama yang belum diterapkan (dibuat sebelum harga admin
+ * langsung berlaku, 19 Des 2026). Ajuan baru langsung diterapkan, jadi tidak muncul di sini.
  * Pakai bersama alias p (products) dan u (satuan terkecil).
  */
 const PENDING_PRICE_SQL = `(
   SELECT (nu->'tiers'->0->>'price')::bigint
   FROM price_change_requests r, jsonb_array_elements(r.new_prices) nu
-  WHERE r.product_id = p.id AND r.status = 'PENDING' AND nu->>'unitId' = u.id::text
+  WHERE r.product_id = p.id AND r.status = 'PENDING' AND NOT r.applied AND nu->>'unitId' = u.id::text
 ) AS "pendingPrice",
-EXISTS (SELECT 1 FROM price_change_requests r WHERE r.product_id = p.id AND r.status = 'PENDING') AS "hasPending"`;
+EXISTS (SELECT 1 FROM price_change_requests r WHERE r.product_id = p.id AND r.status = 'PENDING' AND NOT r.applied) AS "hasPending"`;
 
 /**
- * Admin: harga eceran baru untuk satuan terkecil diajukan, harga grosir yang ada tetap.
+ * Admin: harga eceran baru untuk satu satuan langsung berlaku dan dicatat untuk dicek pemilik.
+ * Harga grosir yang ada tetap.
  */
 async function requestRetailPrice(
   client: pg.PoolClient,
@@ -64,7 +66,7 @@ export interface ImportOutcome {
   created: number;
   updated: number;
   pricesSet: number;
-  /** Harga dari admin yang menunggu persetujuan pemilik. */
+  /** Tidak dipakai lagi: sejak 19 Des 2026 harga dari admin langsung berlaku (tetap 0). */
   pricesRequested: number;
   /** Barcode yang tidak dipakai karena sudah milik barang lain. */
   barcodeTaken: string[];
@@ -166,7 +168,7 @@ export async function importProducts(
         const summary = await requestRetailPrice(client, id, unitId, item.price, actor);
         if (summary) {
           made.push({ name: item.name, summary });
-          outcome.pricesRequested += 1;
+          outcome.pricesSet += 1;
         }
       } else if (item.price) {
         await replacePending(client, id);
@@ -272,7 +274,7 @@ export const priceBody = z.object({
 /**
  * Mengisi atau mengubah harga jual eceran (dan modal) satuan terkecil.
  * Pemilik: langsung berlaku (ajuan admin yang menunggu untuk barang ini digantikan).
- * Admin: modal langsung tersimpan, harga jual menjadi ajuan yang menunggu persetujuan pemilik.
+ * Admin: juga langsung berlaku, dicatat untuk dicek pemilik (pemilik bisa mengembalikan harga lama).
  * Perubahan dicatat di log audit.
  */
 export async function setPrice(
@@ -321,7 +323,7 @@ export async function setPrice(
         userId,
         productId,
         { price: before.price, cost: before.cost },
-        { price: actor.role === 'ADMIN' ? before.price : body.price, cost: body.cost ?? before.cost },
+        { price: body.price, cost: body.cost ?? before.cost },
       ],
     );
     const { rows } = await client.query<ProductRow>(
@@ -374,7 +376,7 @@ export class ProductError extends Error {
 export interface ProductDetail extends ProductDraft {
   id: string;
   stock: number;
-  /** Ajuan harga admin yang menunggu persetujuan pemilik, bila ada. */
+  /** Ajuan harga admin lama (sebelum 19 Des 2026) yang belum diterapkan, bila ada. */
   pending?: { requestedBy: string; createdAt: string; next: { unitId: string; unit: string; tiers: { minQty: number; price: number }[] }[] };
   minStock: number;
 }
@@ -407,7 +409,7 @@ export async function getProduct(db: Db | pg.PoolClient, id: string): Promise<Pr
   const pending = await db.query<NonNullable<ProductDetail['pending']>>(
     `SELECT u.name AS "requestedBy", r.created_at AS "createdAt", r.new_prices AS next
      FROM price_change_requests r JOIN users u ON u.id = r.requested_by
-     WHERE r.product_id = $1 AND r.status = 'PENDING'`,
+     WHERE r.product_id = $1 AND r.status = 'PENDING' AND NOT r.applied`,
     [id],
   );
   if (pending.rows[0]) product.pending = pending.rows[0];
@@ -426,8 +428,7 @@ const isUniqueViolation = (error: unknown): error is { constraint?: string } =>
 
 /**
  * Menyimpan barang dari formulir web. Tanpa `id` = barang baru. Harga dari pemilik langsung berlaku.
- * Dari admin: nama, satuan, barcode, kategori, dan modal langsung tersimpan, tetapi harga jual menjadi
- * ajuan yang menunggu persetujuan pemilik (satuan baru belum punya harga sampai disetujui).
+ * Dari admin: semuanya juga langsung tersimpan; perubahan harga jual dicatat untuk dicek pemilik.
  * Satuan yang dihapus dari formulir ikut dihapus beserta harganya; stok tidak diubah di sini.
  */
 export async function saveProduct(

@@ -4,6 +4,7 @@ import { AdminPage } from './pages/AdminPage';
 import { ApprovalsPage } from './pages/ApprovalsPage';
 import { LoginPage } from './pages/LoginPage';
 import { MorePage } from './pages/MorePage';
+import { ProfitPage } from './pages/ProfitPage';
 import { ProductsPage } from './pages/ProductsPage';
 import { SalesPage } from './pages/SalesPage';
 import { ShiftPage } from './pages/ShiftPage';
@@ -12,8 +13,8 @@ import { SummaryPage } from './pages/SummaryPage';
 
 type Tab = 'ringkasan' | 'penjualan' | 'barang' | 'stok' | 'persetujuan' | 'shift' | 'lainnya';
 /** Halaman tanpa tombol menu sendiri; tombol menu induknya yang menyala. */
-type Page = Tab | 'admin';
-const PARENT: Record<'admin', Tab> = { admin: 'lainnya' };
+type Page = Tab | 'admin' | 'untung';
+const PARENT: Record<'admin' | 'untung', Tab> = { admin: 'lainnya', untung: 'stok' };
 
 // short: label di menu bawah HP yang sempit (7 menu); label lengkap di laptop.
 const TABS: { id: Tab; label: string; short?: string; icon: string }[] = [
@@ -21,14 +22,14 @@ const TABS: { id: Tab; label: string; short?: string; icon: string }[] = [
   { id: 'penjualan', label: 'Penjualan', short: 'Jualan', icon: 'M4 20V10M10 20V4M16 20v-7M22 20H2' },
   { id: 'barang', label: 'Barang', icon: 'M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8' },
   { id: 'stok', label: 'Stok', icon: 'M4 4h16v6H4zM4 14h7v6H4zM15 14h5v6h-5' },
-  { id: 'persetujuan', label: 'Persetujuan', short: 'Setujui', icon: 'M9 12l2 2 4-4M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18' },
+  { id: 'persetujuan', label: 'Harga dari Admin', short: 'Cek', icon: 'M9 12l2 2 4-4M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18' },
   { id: 'shift', label: 'Shift & Kas', short: 'Shift', icon: 'M3 7h18v12H3zM3 11h18M7 15h3' },
   { id: 'lainnya', label: 'Lainnya', icon: 'M5 12h.5M12 12h.5M19 12h.5' },
 ];
 
 function tabFromHash(): Page {
   const id = location.hash.slice(1);
-  if (id === 'admin') return 'admin';
+  if (id === 'admin' || id === 'untung') return id;
   return TABS.some((t) => t.id === id) ? (id as Tab) : 'ringkasan';
 }
 
@@ -37,8 +38,8 @@ export function App() {
   const [user, setUser] = useState<WebUser | null>(null);
   const [checking, setChecking] = useState(() => !!getToken());
   const [tab, setTab] = useState<Page>(tabFromHash);
-  const activeTab: Tab = tab === 'admin' ? PARENT[tab] : tab;
-  // Jumlah harga yang menunggu persetujuan, tampil sebagai angka merah di menu.
+  const activeTab: Tab = tab === 'admin' || tab === 'untung' ? PARENT[tab] : tab;
+  // Jumlah harga dari admin yang belum dicek pemilik, tampil sebagai angka merah di menu.
   const [pending, setPending] = useState(0);
 
   useEffect(() => {
@@ -105,7 +106,7 @@ export function App() {
             <span className="tab-label">{t.label}</span>
             {t.short && <span className="tab-short">{t.short}</span>}
             {t.id === 'persetujuan' && pending > 0 && (
-              <span className="tab-badge" aria-label={`${pending} menunggu`}>
+              <span className="tab-badge" aria-label={`${pending} belum dicek`}>
                 {pending > 99 ? '99+' : pending}
               </span>
             )}
@@ -120,6 +121,7 @@ export function App() {
         {tab === 'stok' && <StockPage onExpired={onExpired} />}
         {tab === 'shift' && <ShiftPage onExpired={onExpired} />}
         {tab === 'lainnya' && <MorePage user={user} onSignOut={signOut} />}
+        {tab === 'untung' && <ProfitPage onExpired={onExpired} />}
         {tab === 'admin' && (user.role === 'PEMILIK' ? <AdminPage onExpired={onExpired} /> : <MorePage user={user} onSignOut={signOut} />)}
       </main>
     </div>

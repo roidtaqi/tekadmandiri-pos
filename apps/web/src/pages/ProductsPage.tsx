@@ -15,7 +15,7 @@ interface ProductRow {
   price: number | null;
   cost: number;
   stock: number;
-  /** Harga eceran dari admin yang menunggu persetujuan pemilik. */
+  /** Harga eceran dari ajuan admin lama (sebelum 19 Des 2026) yang menunggu persetujuan pemilik. */
   pendingPrice: number | null;
   hasPending: boolean;
 }
@@ -421,12 +421,6 @@ function ImportPanel({ onClose, onExpired }: { onClose: () => void; onExpired: (
             {outcome.created.toLocaleString('id-ID')} barang baru, {outcome.updated.toLocaleString('id-ID')} barang
             diperbarui{outcome.pricesSet ? `, ${outcome.pricesSet.toLocaleString('id-ID')} harga diisi` : ''}.
           </p>
-          {outcome.pricesRequested > 0 && (
-            <p className="note-amber">
-              {outcome.pricesRequested.toLocaleString('id-ID')} harga jual menunggu persetujuan pemilik. Sampai disetujui,
-              kasir tetap memakai harga lama.
-            </p>
-          )}
           <p className="muted">Harga dan barang baru sampai di PC kasir dalam sekitar 10 detik, selama tersambung ke server. Barang yang sudah di keranjang tetap memakai harga lama.</p>
           {outcome.barcodeTaken.length > 0 && (
             <p className="note-amber">
@@ -527,8 +521,8 @@ function PriceEditor({
       </div>
       {role === 'ADMIN' && (
         <p className="note-amber">
-          Harga jual yang Anda ubah menunggu persetujuan pemilik dulu. Sampai disetujui, kasir tetap memakai
-          {product.price ? ` harga lama ${formatRupiah(product.price)}` : ' harga lama'}. Modal langsung tersimpan.
+          Harga jual yang Anda ubah langsung dipakai kasir. Pemilik dikabari dan bisa mengembalikan
+          {product.price ? ` harga lama ${formatRupiah(product.price)}` : ' harga lama'}.
         </p>
       )}
       {role === 'PEMILIK' && product.hasPending && (

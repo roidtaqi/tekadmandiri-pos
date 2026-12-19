@@ -7,15 +7,22 @@ import { useData } from '../useData';
 type View = 'menunggu' | 'riwayat';
 
 const STATUS: Record<ApprovalRequest['status'], { label: string; pill: string }> = {
-  PENDING: { label: 'Menunggu', pill: 'pill-amber' },
-  APPROVED: { label: 'Disetujui', pill: 'pill-green' },
-  REJECTED: { label: 'Ditolak', pill: 'pill-red' },
+  PENDING: { label: 'Belum dicek', pill: 'pill-amber' },
+  APPROVED: { label: 'Oke', pill: 'pill-green' },
+  REJECTED: { label: 'Dikembalikan', pill: 'pill-red' },
   REPLACED: { label: 'Diganti', pill: 'pill-grey' },
 };
 
+/** Ajuan lama (sebelum harga admin langsung berlaku) memakai kata setujui/tolak. */
+const LEGACY_STATUS: Partial<Record<ApprovalRequest['status'], string>> = {
+  PENDING: 'Menunggu',
+  APPROVED: 'Disetujui',
+  REJECTED: 'Ditolak',
+};
+
 /**
- * Persetujuan harga: admin mengubah harga, pemilik menyetujui atau menolak di sini.
- * Selama menunggu, kasir tetap memakai harga lama.
+ * Cek harga dari admin: harga dari admin langsung dipakai kasir. Pemilik mengecek di sini,
+ * menekan Oke, atau Kembalikan untuk memulihkan harga lama.
  */
 export function ApprovalsPage({
   user,
@@ -58,10 +65,10 @@ export function ApprovalsPage({
   return (
     <div className="page">
       <header className="page-head sticky">
-        <h1>Persetujuan Harga</h1>
+        <h1>Harga dari Admin</h1>
         <div className="segmented" role="tablist">
           <button type="button" className={view === 'menunggu' ? 'on' : ''} onClick={() => setView('menunggu')}>
-            Menunggu{pending ? ` (${pending})` : ''}
+            Belum dicek{pending ? ` (${pending})` : ''}
           </button>
           <button type="button" className={view === 'riwayat' ? 'on' : ''} onClick={() => setView('riwayat')}>
             Riwayat
@@ -83,8 +90,8 @@ export function ApprovalsPage({
         <section className="card">
           <p className="muted">
             {view === 'menunggu'
-              ? 'Tidak ada harga yang menunggu persetujuan.'
-              : 'Belum ada riwayat persetujuan.'}
+              ? 'Semua perubahan harga dari admin sudah dicek.'
+              : 'Belum ada riwayat.'}
           </p>
         </section>
       ) : (
@@ -92,8 +99,8 @@ export function ApprovalsPage({
           {view === 'menunggu' && (
             <p className="muted small">
               {isOwner
-                ? 'Harga dari admin baru dipakai kasir setelah Anda setujui. Sampai itu, kasir tetap memakai harga lama.'
-                : 'Harga ini baru dipakai kasir setelah disetujui pemilik. Sampai itu, kasir tetap memakai harga lama.'}
+                ? 'Harga dari admin langsung dipakai kasir. Tekan Oke bila sudah benar, atau Kembalikan untuk memakai harga lama lagi.'
+                : 'Harga ini sudah dipakai kasir. Pemilik bisa mengembalikan harga lama.'}
             </p>
           )}
           {isOwner && view === 'menunggu' && data.requests.length > 1 && (
@@ -103,7 +110,7 @@ export function ApprovalsPage({
               disabled={busy !== null}
               onClick={() => void decide(true, 'semua', 'semua')}
             >
-              {busy === 'semua' ? 'Menyimpan...' : `Setujui semua (${data.requests.length})`}
+              {busy === 'semua' ? 'Menyimpan...' : `Oke semua (${data.requests.length})`}
             </button>
           )}
           {data.requests.map((request) => (
@@ -173,7 +180,9 @@ function RequestCard({
   onDecide: (approve: boolean) => void;
 }) {
   const status = STATUS[request.status];
-  const compare = request.status === 'PENDING' ? request.current : request.before;
+  const label = (!request.applied && LEGACY_STATUS[request.status]) || status.label;
+  // Ajuan lama yang menunggu dibandingkan dengan harga sekarang; yang lain dengan harga sebelum diubah.
+  const compare = request.status === 'PENDING' && !request.applied ? request.current : request.before;
   return (
     <section className="card approval">
       <div className="row-head">
@@ -181,25 +190,26 @@ function RequestCard({
           <strong>{request.name}</strong>
           <div className="small muted">{request.code}</div>
         </div>
-        {!canDecide && <span className={`pill ${status.pill}`}>{status.label}</span>}
+        {!canDecide && <span className={`pill ${status.pill}`}>{label}</span>}
       </div>
       {request.next.map((unit) => (
         <UnitChange key={unit.unitId} unit={unit} before={compare.find((c) => c.unitId === unit.unitId)} cost={request.cost} />
       ))}
       <p className="small muted">
-        Diajukan {request.requestedBy} · {stampLabel(request.createdAt)}
+        {request.applied ? 'Diubah' : 'Diajukan'} {request.requestedBy} · {stampLabel(request.createdAt)}
         {request.decidedAt && request.status !== 'REPLACED' && request.decidedBy
-          ? ` · ${status.label.toLowerCase()} ${request.decidedBy} ${stampLabel(request.decidedAt)}`
+          ? ` · ${label.toLowerCase()} ${request.decidedBy} ${stampLabel(request.decidedAt)}`
           : ''}
-        {request.status === 'REPLACED' ? ' · diganti ajuan baru atau harga dari pemilik' : ''}
+        {request.status === 'REPLACED' ? ' · diganti perubahan baru atau harga dari pemilik' : ''}
       </p>
+      {canDecide && !request.applied && <p className="small note-amber">Ajuan lama: kasir masih memakai harga lama sampai disetujui.</p>}
       {canDecide && (
         <div className="price-actions">
           <button type="button" className="btn btn-grey" disabled={busy !== null} onClick={() => onDecide(false)}>
-            {busy === `${request.id}-false` ? 'Menyimpan...' : 'Tolak'}
+            {busy === `${request.id}-false` ? 'Menyimpan...' : request.applied ? 'Kembalikan harga lama' : 'Tolak'}
           </button>
           <button type="button" className="btn btn-green" disabled={busy !== null} onClick={() => onDecide(true)}>
-            {busy === `${request.id}-true` ? 'Menyimpan...' : 'Setujui'}
+            {busy === `${request.id}-true` ? 'Menyimpan...' : request.applied ? 'Oke' : 'Setujui'}
           </button>
         </div>
       )}
@@ -207,7 +217,7 @@ function RequestCard({
   );
 }
 
-/** Menyalakan notifikasi HP untuk harga yang menunggu persetujuan. */
+/** Menyalakan notifikasi HP untuk harga yang diubah admin. */
 function NotificationCard({ onExpired }: { onExpired: () => void }) {
   const [state, setState] = useState<PushState | null>(null);
   const [busy, setBusy] = useState(false);
@@ -244,7 +254,7 @@ function NotificationCard({ onExpired }: { onExpired: () => void }) {
           <strong>Notifikasi HP menyala</strong>
           <span className="pill pill-green">Menyala</span>
         </div>
-        <p className="muted small">HP ini dikabari setiap ada harga yang menunggu persetujuan.</p>
+        <p className="muted small">HP ini dikabari setiap admin mengubah harga.</p>
         {message && <p className="small">{message}</p>}
         <div className="price-actions">
           <button type="button" className="btn btn-grey" disabled={busy} onClick={() => void run(turnOff)}>
@@ -291,7 +301,7 @@ function NotificationCard({ onExpired }: { onExpired: () => void }) {
       )}
       {state === 'mati' && (
         <>
-          <p className="muted">Dapat kabar di HP setiap admin mengubah harga, supaya cepat disetujui.</p>
+          <p className="muted">Dapat kabar di HP setiap admin mengubah harga, supaya bisa langsung dicek.</p>
           <button
             type="button"
             className="btn btn-green"

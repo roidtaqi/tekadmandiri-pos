@@ -19,6 +19,7 @@ import {
   ProductError,
   saveProduct,
   exportProducts, importBody, importProducts, listProducts, listQuery, priceBody, setPrice } from './products';
+import { invoiceBody, pricingSetup, ruleBody, saveInvoice, saveRule, saveSettings, settingsBody } from './pricing';
 import { isSubscribed, notify, subscribe, subscribeBody, unsubscribe, vapidKeys, webPushSender, type PushSender } from './push';
 import { salesOfDay, summary, type Period } from './reports';
 import { recordSale, saleSchema } from './sales';
@@ -411,6 +412,45 @@ export function buildApp(db: Db, options: AppOptions = {}): FastifyInstance {
       return reply.code(404).send({ error: 'Barang tidak ditemukan.' });
     }
     return { ok: true };
+  });
+
+  // ---- Kalkulator harga jual (admin dan pemilik) ----
+
+  app.get('/web-api/harga/kalkulator', async () => pricingSetup(db));
+
+  app.post('/web-api/harga/untung', async (request, reply) => {
+    const body = ruleBody.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'Persen untung harus lebih dari 0 dan kurang dari 100.' });
+    try {
+      await saveRule(db, body.data, request.webUser!.id);
+      return pricingSetup(db);
+    } catch (error) {
+      return stockError(reply, error);
+    }
+  });
+
+  app.post('/web-api/harga/pengaturan', async (request, reply) => {
+    const body = settingsBody.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'Pembulatan harus 100, 500, atau 1.000, dan PPN di bawah 100%.' });
+    await saveSettings(db, body.data);
+    return pricingSetup(db);
+  });
+
+  app.post('/web-api/harga/faktur', async (request, reply) => {
+    const body = invoiceBody.safeParse(request.body);
+    if (!body.success) {
+      const issue = body.error.issues[0];
+      const row = issue?.path[0] === 'items' && typeof issue.path[1] === 'number' ? ` (barang ke-${issue.path[1] + 1})` : '';
+      return reply.code(400).send({ error: `Isian faktur tidak valid${row}. Harga dan jumlah harus angka lebih dari 0.` });
+    }
+    try {
+      const made: MadeRequest[] = [];
+      const outcome = await saveInvoice(db, body.data, request.webUser!, made);
+      tellOwner(request, made);
+      return outcome;
+    } catch (error) {
+      return stockError(reply, error);
+    }
   });
 
   // Tampilan web pemilik (hasil build apps/web) dilayani dari server yang sama.

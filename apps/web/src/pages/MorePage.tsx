@@ -66,6 +66,15 @@ export function MorePage({ user, onSignOut }: { user: WebUser; onSignOut: () => 
         <strong>{user.name}</strong>
       </section>
       <PairKasirCard />
+      <a href="#untung" className="card link-card">
+        <span className="link-card-text">
+          <strong>Persen untung</strong>
+          <span className="muted small">Untuk saran harga jual: per pemasok, kategori, barang</span>
+        </span>
+        <span className="chevron" aria-hidden="true">
+          ›
+        </span>
+      </a>
       {user.role === 'PEMILIK' && (
         <a href="#admin" className="card link-card">
           <span className="link-card-text">
