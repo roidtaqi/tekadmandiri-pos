@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addItem, changeQty, emptyCart, parseScanInput, removeLine, setQty, summarizeCart } from './cart';
+import { addItem, changeQty, emptyCart, parseScanInput, previewCart, removeLine, setQty, summarizeCart } from './cart';
 import { aqua, indomie, noPrice } from './fixtures';
 import { formatRupiah, parseRupiah } from './money';
 import { quickCashOptions, settlePayment } from './payment';
@@ -73,6 +73,18 @@ describe('keranjang', () => {
     cart = addItem(cart, noPrice);
     expect(summarizeCart(cart).missingPrice).toHaveLength(1);
     expect(removeLine(cart, 'p-baru:0').lines).toHaveLength(0);
+  });
+});
+
+describe('transaksi ditahan', () => {
+  it('names the first items in scan order and counts the rest', () => {
+    let cart = addItem(emptyCart, indomie);
+    cart = addItem(cart, aqua);
+    expect(previewCart(cart)).toEqual({ names: [indomie.name, aqua.name], more: 0, kinds: 2 });
+    cart = addItem(cart, indomie, 1);
+    cart = addItem(cart, noPrice);
+    expect(previewCart(cart, 2)).toEqual({ names: [indomie.name, aqua.name], more: 2, kinds: 4 });
+    expect(previewCart(emptyCart)).toEqual({ names: [], more: 0, kinds: 0 });
   });
 });
 
