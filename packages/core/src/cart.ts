@@ -132,3 +132,18 @@ export function parseScanInput(text: string): ScanInput {
   const qty = Number(match[1]);
   return { qty: qty >= 1 && qty <= MAX_QTY ? qty : 0, code: match[2]!.trim(), hasQty: true };
 }
+
+export interface CartPreview {
+  /** Nama beberapa barang pertama, sesuai urutan scan. */
+  names: string[];
+  /** Jumlah jenis barang lain yang tidak ikut disebut. */
+  more: number;
+  /** Banyak jenis barang (baris) di keranjang. */
+  kinds: number;
+}
+
+/** Ringkasan singkat keranjang untuk daftar transaksi ditahan. */
+export function previewCart(cart: Cart, maxNames = 3): CartPreview {
+  const names = cart.lines.slice(0, maxNames).map((line) => line.product.name);
+  return { names, more: Math.max(0, cart.lines.length - names.length), kinds: cart.lines.length };
+}

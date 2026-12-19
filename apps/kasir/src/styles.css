@@ -1040,3 +1040,155 @@ kbd {
 .search-results li.active.no-price {
   color: var(--muted);
 }
+
+/* Transaksi ditahan: daftar di kiri, isi belanjaan yang dipilih di kanan */
+.modal:has(.held-layout) {
+  width: min(1180px, 94vw);
+}
+
+.held-layout {
+  display: grid;
+  grid-template-columns: 1fr 420px;
+  gap: 20px;
+  align-items: start;
+}
+
+.held-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 62vh;
+  overflow: auto;
+}
+
+.held-item {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  width: 100%;
+  min-height: 72px;
+  padding: 12px 16px;
+  text-align: left;
+  font: inherit;
+  color: var(--text);
+  background: var(--grey);
+  border: 2px solid transparent;
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+.held-item:hover {
+  background: var(--grey-hover);
+}
+
+.held-item.active {
+  background: #dbeafe;
+  border: 3px solid #1d4ed8;
+  outline: none;
+}
+
+.held-number {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: white;
+  font-weight: 800;
+  font-size: 20px;
+}
+
+.held-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.held-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--muted);
+}
+
+.held-top strong {
+  color: var(--text);
+  font-size: 22px;
+}
+
+.held-names {
+  display: flex;
+  gap: 8px;
+  font-weight: 700;
+}
+
+.held-names-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.held-names em {
+  flex: none;
+  font-style: normal;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.held-detail {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 16px;
+  background: var(--bg);
+}
+
+.held-detail h3 {
+  margin: 0 0 8px;
+  font-size: 20px;
+}
+
+.held-detail ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 46vh;
+  overflow: auto;
+}
+
+.held-detail li {
+  display: flex;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.held-qty {
+  flex: none;
+  min-width: 78px;
+  font-weight: 700;
+}
+
+.held-line-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.held-line-price {
+  flex: none;
+  text-align: right;
+  font-weight: 600;
+}
+
+.held-total {
+  display: flex;
+  justify-content: space-between;
+  margin: 12px 0 0;
+  font-size: 22px;
+}

@@ -164,8 +164,32 @@ describe('layar penjualan', () => {
     await user.keyboard('{F6}');
     expect(screen.getByText('Keranjang kosong')).toBeInTheDocument();
     await user.keyboard('{F6}');
-    await user.click(screen.getByRole('button', { name: 'Lanjutkan' }));
+    await user.click(screen.getByRole('button', { name: 'Lanjutkan belanjaan nomor 1' }));
     expect(screen.getByTestId('total')).toHaveTextContent('Rp4.000');
+  });
+
+  it('shows item names and the full list of the chosen held cart', async () => {
+    const { user, scanCode } = setup();
+    await scanCode(AQUA);
+    await user.keyboard('{F6}');
+    await scanCode(INDOMIE);
+    await scanCode(INDOMIE_DUS);
+    await scanCode(AQUA);
+    await user.keyboard('{F6}');
+    await user.keyboard('{F6}');
+    const dialog = screen.getByRole('dialog', { name: 'Transaksi Ditahan' });
+    const second = within(dialog).getByRole('button', { name: 'Lanjutkan belanjaan nomor 2' });
+    expect(second).toHaveTextContent('3 jenis barang');
+    expect(second).toHaveTextContent('Indomie Goreng');
+    const detail = () => within(dialog).getByRole('region', { name: /Isi belanjaan nomor/ });
+    expect(detail()).toHaveAccessibleName('Isi belanjaan nomor 1');
+    await user.keyboard('2');
+    expect(second).toHaveFocus();
+    expect(detail()).toHaveAccessibleName('Isi belanjaan nomor 2');
+    expect(within(detail()).getByText('1 DUS')).toBeInTheDocument();
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getAllByTestId('cart-line')).toHaveLength(3);
   });
 
   it('checks a price with F9 without adding to the cart', async () => {
