@@ -7,11 +7,13 @@ import {
   emptyCart,
   formatRupiah,
   nextTier,
+  parseScanInput,
   removeLine,
   setQty,
   summarizeCart,
   type Cart,
   type PaymentResult,
+  type ReceiptData,
   type Product,
   type ReceiptStore,
 } from '@tm/core';
@@ -24,12 +26,12 @@ import { playError, playOk } from '../ui/sound';
 import { HeldDialog, type HeldCart } from './HeldDialog';
 import { PaymentDialog } from './PaymentDialog';
 import { PriceCheckDialog } from './PriceCheckDialog';
-import { QtyDialog } from './QtyDialog';
+import { QtyDialog, qtyWarning } from './QtyDialog';
 import { SearchDialog, type SearchChoice } from './SearchDialog';
 
 type Dialog =
   | { kind: 'none' }
-  | { kind: 'search'; query: string }
+  | { kind: 'search'; query: string; qty: number }
   | { kind: 'priceSearch'; query: string }
   | { kind: 'price'; product: Product; unitIndex: number }
   | { kind: 'qty'; key: string }
@@ -37,6 +39,7 @@ type Dialog =
   | { kind: 'held' }
   | { kind: 'confirmClear' }
   | { kind: 'confirmRemove'; key: string }
+  | { kind: 'confirmQty'; product: Product; unitIndex: number; qty: number; warning: string }
   | { kind: 'cashOut' };
 
 interface Notice {
@@ -89,6 +92,9 @@ export function SalesScreen({
   const [held, setHeld] = useState<HeldCart[]>([]);
   const [finished, setFinished] = useState<Finished | null>(null);
   const [busy, setBusy] = useState(false);
+  /** Struk transaksi terakhir, untuk F3 Cetak Ulang. printed=false bila cetakan pertama gagal. */
+  const [lastReceipt, setLastReceipt] = useState<{ data: ReceiptData; printed: boolean } | null>(null);
+  const reprintingRef = useRef(false);
   const [pending, setPending] = useState(0);
   const [online, setOnline] = useState(() => navigator.onLine);
   const [clock, setClock] = useState(now);
@@ -168,7 +174,8 @@ export function SalesScreen({
     if (finished) setFinished(null);
   };
 
-  const addToCart = (product: Product, unitIndex: number) => {
+  /** Mengembalikan true bila jumlahnya perlu dipastikan dulu (kotak konfirmasi dibuka). */
+  const addToCart = (product: Product, unitIndex: number, qty = 1, checked = false): boolean => {
     startNewIfFinished();
     const unit = product.units[unitIndex]!;
     // Barang tanpa harga tetap bisa dicari, tapi tidak boleh masuk keranjang.
@@ -178,23 +185,43 @@ export function SalesScreen({
         tone: 'error',
         text: `${product.name} (${unit.name}) belum punya harga, jadi tidak bisa dijual. Panggil admin untuk mengisi harga.`,
       });
-      return;
+      return false;
     }
-    updateCart(addItem(cart, product, unitIndex));
+    // Jumlah besar dari "12*scan" perlu dipastikan dulu, sama seperti di Ubah Jumlah.
+    if (!checked && qty > 1) {
+      const already = cart.lines.find((line) => line.key === `${product.id}:${unitIndex}`)?.qty ?? 0;
+      const warning = qtyWarning(already + qty, unit.name, unit.contents, product.stock);
+      if (warning) {
+        setDialog({ kind: 'confirmQty', product, unitIndex, qty, warning });
+        return true;
+      }
+    }
+    updateCart(addItem(cart, product, unitIndex, qty));
     playOk();
     setNotice(null);
+    return false;
   };
 
   const handleScan = () => {
-    const code = scanText.trim();
+    const { qty, code, hasQty } = parseScanInput(scanText);
+    if (hasQty && code === '') {
+      // Kasir baru mengetik "12*": tunggu barangnya di-scan.
+      if (qty === 0) setScanText('');
+      return;
+    }
     setScanText('');
     if (code === '') {
       if (finished) setFinished(null);
       return;
     }
+    if (qty === 0) {
+      playError();
+      setNotice({ tone: 'error', text: 'Jumlah sebelum tanda * harus 1 sampai 9999.' });
+      return;
+    }
     const match = barcodeIndex.get(code);
     if (match) {
-      addToCart(match.product, match.unitIndex);
+      addToCart(match.product, match.unitIndex, qty);
       return;
     }
     if (/^\d+$/.test(code)) {
@@ -203,7 +230,7 @@ export function SalesScreen({
       return;
     }
     // Kasir mengetik nama di kolom scan: langsung buka pencarian.
-    setDialog({ kind: 'search', query: code });
+    setDialog({ kind: 'search', query: code, qty });
   };
 
   const holdCart = () => {
@@ -299,29 +326,54 @@ export function SalesScreen({
     setBusy(false);
     focusScan();
 
+    const receiptData: ReceiptData = {
+      store,
+      receiptNumber,
+      cashierName: cashier.name,
+      createdAt,
+      items: sale.items.map((item) => ({ ...item, name: item.productName })),
+      total: sale.total,
+      payments: sale.payments,
+      cashReceived: sale.cashReceived,
+      change: sale.change,
+    };
+    setLastReceipt({ data: receiptData, printed: false });
     try {
-      const lines = buildReceipt({
-        store,
-        receiptNumber,
-        cashierName: cashier.name,
-        createdAt,
-        items: sale.items.map((item) => ({ ...item, name: item.productName })),
-        total: sale.total,
-        payments: sale.payments,
-        cashReceived: sale.cashReceived,
-        change: sale.change,
-      });
-      await backend.printReceipt(lines, payment.opensDrawer);
+      await backend.printReceipt(buildReceipt(receiptData), payment.opensDrawer);
+      setLastReceipt({ data: receiptData, printed: true });
       setNotice(null);
     } catch (error) {
       playError();
       setNotice({
         tone: 'error',
-        text: `Transaksi tersimpan, tetapi struk gagal dicetak (${String(error)}). Cek printer, lalu cetak ulang.`,
+        text: `Transaksi tersimpan, tetapi struk gagal dicetak (${String(error)}). Cek printer, lalu tekan F3 untuk cetak ulang.`,
       });
     }
     backend.pendingSales().then(setPending, () => undefined);
     sync?.push();
+  };
+
+  /** F3: cetak lagi struk transaksi terakhir, tanpa membuka laci. */
+  const reprintReceipt = async () => {
+    if (reprintingRef.current) return;
+    if (!lastReceipt) {
+      playError();
+      setNotice({ tone: 'error', text: 'Belum ada transaksi yang selesai di shift ini, jadi belum ada struk untuk dicetak ulang.' });
+      return;
+    }
+    reprintingRef.current = true;
+    const { data, printed } = lastReceipt;
+    try {
+      // Bila cetakan pertama gagal, struk ini adalah struk asli, jadi tanpa tulisan CETAK ULANG.
+      await backend.printReceipt(buildReceipt({ ...data, reprint: printed }), false);
+      setLastReceipt({ data, printed: true });
+      setNotice({ tone: 'info', text: `Struk ${data.receiptNumber} sudah dicetak ulang.` });
+    } catch (error) {
+      playError();
+      setNotice({ tone: 'error', text: `Struk gagal dicetak (${String(error)}). Cek printer, lalu tekan F3 lagi.` });
+    } finally {
+      reprintingRef.current = false;
+    }
   };
 
   const onScanKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -336,7 +388,8 @@ export function SalesScreen({
     if (dialog.kind !== 'none') return;
     const onKey = (event: globalThis.KeyboardEvent) => {
       const keys: Record<string, () => void> = {
-        F2: () => setDialog({ kind: 'search', query: '' }),
+        F2: () => setDialog({ kind: 'search', query: '', qty: 1 }),
+        F3: () => void reprintReceipt(),
         F4: () => {
           if (selected) setDialog({ kind: 'qty', key: selected.key });
         },
@@ -345,6 +398,7 @@ export function SalesScreen({
         F9: () => setDialog({ kind: 'priceSearch', query: '' }),
         F10: requestCloseShift,
       };
+      if (shiftId) keys.F7 = () => setDialog({ kind: 'cashOut' });
       const scanEmpty = (scanRef.current?.value ?? '') === '';
       // Backspace, Delete, + dan - (baris atas) hanya untuk barang terpilih bila kolom scan kosong.
       if (scanEmpty && selected) {
@@ -379,7 +433,7 @@ export function SalesScreen({
       const action = keys[event.key];
       // Tombol yang ditahan tidak boleh membuka peringatan berkali-kali.
       const removes = event.key === '-' && selected !== null && selected.qty <= 1;
-      if (action && event.repeat && (event.key === 'Escape' || event.key === 'Backspace' || event.key === 'Delete' || removes)) {
+      if (action && event.repeat && (event.key === 'Escape' || event.key === 'F3' || event.key === 'Backspace' || event.key === 'Delete' || removes)) {
         event.preventDefault();
         return;
       }
@@ -399,6 +453,8 @@ export function SalesScreen({
 
   const removeLineItem =
     dialog.kind === 'confirmRemove' ? summary.lines.find((line) => line.key === dialog.key) : undefined;
+  const scanParsed = parseScanInput(scanText);
+  const pendingQty = scanParsed.hasQty && scanParsed.code === '' && scanParsed.qty > 0 ? scanParsed.qty : null;
   const qtyLine = dialog.kind === 'qty' ? summary.lines.find((line) => line.key === dialog.key) : undefined;
 
   return (
@@ -429,7 +485,7 @@ export function SalesScreen({
           )}
           {shiftId && (
             <button type="button" className="btn btn-topbar" onClick={() => setDialog({ kind: 'cashOut' })}>
-              Kas Keluar
+              <kbd>F7</kbd> Kas Keluar
             </button>
           )}
           <button type="button" className="btn btn-topbar" disabled={!onCloseShift} onClick={requestCloseShift}>
@@ -438,7 +494,12 @@ export function SalesScreen({
         </div>
       </header>
 
-      {notice && (
+      {pendingQty && (
+        <div className="notice notice-info" role="status" data-testid="pending-qty">
+          Jumlah {pendingQty}: sekarang scan barangnya, atau ketik namanya lalu Enter. Esc untuk batal.
+        </div>
+      )}
+      {notice && !pendingQty && (
         <div className={`notice notice-${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'}>
           {notice.text}
           {notice.undo && (
@@ -463,6 +524,9 @@ export function SalesScreen({
                 <strong>Uang pas</strong>
               )}
               <p className="hint">Scan barang berikutnya untuk transaksi baru.</p>
+              <button type="button" className="btn btn-grey" onClick={() => void reprintReceipt()}>
+                <kbd>F3</kbd> Cetak Ulang Struk
+              </button>
             </div>
           ) : summary.lines.length === 0 ? (
             <div className="empty-cart">
@@ -586,7 +650,7 @@ export function SalesScreen({
           <button type="button" className="btn btn-green btn-pay" onClick={openPayment}>
             <kbd>F8</kbd> BAYAR
           </button>
-          <button type="button" className="btn btn-grey" onClick={() => setDialog({ kind: 'search', query: '' })}>
+          <button type="button" className="btn btn-grey" onClick={() => setDialog({ kind: 'search', query: '', qty: 1 })}>
             <kbd>F2</kbd> Cari Barang
           </button>
           <button
@@ -622,8 +686,7 @@ export function SalesScreen({
           initialQuery={dialog.query}
           onClose={closeDialog}
           onChoose={(choice: SearchChoice) => {
-            addToCart(choice.product, choice.unitIndex);
-            closeDialog();
+            if (!addToCart(choice.product, choice.unitIndex, dialog.qty)) closeDialog();
           }}
         />
       )}
@@ -688,6 +751,22 @@ export function SalesScreen({
           onClose={closeDialog}
           onConfirm={() => {
             removeWithUndo(removeLine(cart, removeLineItem.key), `${removeLineItem.product.name} dihapus.`);
+            closeDialog();
+          }}
+        />
+      )}
+      {dialog.kind === 'confirmQty' && (
+        <ConfirmDialog
+          title="Jumlahnya sudah benar?"
+          message={
+            <p>
+              <strong>{dialog.product.name}</strong>: {dialog.warning}
+            </p>
+          }
+          confirmLabel={`Ya, masukkan ${dialog.qty} ${dialog.product.units[dialog.unitIndex]!.name}`}
+          onClose={closeDialog}
+          onConfirm={() => {
+            addToCart(dialog.product, dialog.unitIndex, dialog.qty, true);
             closeDialog();
           }}
         />

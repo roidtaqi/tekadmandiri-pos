@@ -63,11 +63,14 @@ Laci dibuka otomatis bila ada pembayaran tunai.
 | Tombol | Aksi |
 | --- | --- |
 | Scan / ketik nama + Enter | Masukkan barang (nama membuka pencarian) |
+| 12* lalu scan | Masukkan 12 barang sekaligus (bintang di numpad; bisa juga 12* lalu ketik nama) |
 | F2 | Cari barang |
+| F3 | Cetak ulang struk transaksi terakhir (tanpa buka laci) |
 | F4 | Ubah jumlah barang terpilih (atau klik angkanya) |
 | + / − (numpad) | Tambah / kurangi barang terpilih (numpad tetap jalan walau kolom scan berisi; tinggal 1 lalu − = peringatan hapus) |
 | Backspace / Delete | Hapus barang terpilih (muncul peringatan; tekan Backspace lagi = hapus, Esc = batal) |
 | F6 | Tahan transaksi; saat keranjang kosong, lanjutkan yang ditahan |
+| F7 | Kas keluar |
 | F8 | Bayar |
 | F9 | Cek harga dan stok |
 | Esc | Di layar jualan: hapus tulisan di kolom scan, atau bila sudah kosong tanya Hapus Semua (Y = ya). Di kotak lain: kembali / tutup |
