@@ -82,6 +82,25 @@ Tanda di kanan atas layar jualan:
 - Lihat catatan server: `journalctl -u tekadmandiri-pos -n 100`.
 - Lihat kunci perangkat lagi: `grep KASIR_DEVICE_KEY /etc/tekadmandiri-pos.env`.
 
+### Hapus data percobaan (sebelum toko mulai memakai aplikasi)
+
+Ketik `tmpos-hapus-percobaan` di VPS (sesudah `tmpos-update`; bila perintah belum ada,
+jalankan `tmpos-update` sekali lagi). Perintah ini:
+
+1. Membuat cadangan database dulu di `/var/backups/tekadmandiri-pos`.
+2. Menampilkan berapa banyak data yang akan dihapus, lalu meminta Anda mengetik `HAPUS`.
+3. Menghapus penjualan, shift, kas masuk/keluar, barang datang, hitung stok, riwayat stok,
+   riwayat perubahan harga, dan catatan siapa mengubah apa. Stok semua barang jadi 0,
+   isi lewat Hitung stok pertama. Modal yang berubah karena barang datang percobaan
+   dikembalikan ke modal sebelumnya.
+
+Yang tetap: barang, harga, satuan, kategori, persen untung, pengaturan toko, akun
+pemilik/admin/kasir, PC kasir yang tersambung, dan notifikasi HP.
+
+PC kasir yang menyala ikut menghapus penjualan, shift, dan kas percobaannya dalam
+beberapa detik, lalu kembali ke layar masuk. PC yang mati ikut membersihkan saat dinyalakan.
+Jalankan saat toko tutup: penjualan yang dibuat sebelum perintah ini dianggap percobaan.
+
 ## Web pemilik (HP)
 
 Web pemilik dibuka di alamat server yang sama, misalnya `https://202-155-14-129.sslip.io`.

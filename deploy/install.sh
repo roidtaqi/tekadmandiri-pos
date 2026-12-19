@@ -132,6 +132,7 @@ systemctl reload caddy || systemctl restart caddy
 install -m 755 "$APP_DIR/deploy/backup.sh" /usr/local/bin/tmpos-backup
 install -m 755 "$APP_DIR/deploy/update.sh" /usr/local/bin/tmpos-update
 install -m 755 "$APP_DIR/deploy/owner.sh" /usr/local/bin/tmpos-pemilik
+install -m 755 "$APP_DIR/deploy/reset.sh" /usr/local/bin/tmpos-hapus-percobaan
 mkdir -p "$BACKUP_DIR" && chown postgres "$BACKUP_DIR" && chmod 700 "$BACKUP_DIR"
 echo "30 23 * * * root /usr/local/bin/tmpos-backup" > /etc/cron.d/tmpos-backup
 

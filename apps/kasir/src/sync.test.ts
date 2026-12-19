@@ -147,6 +147,38 @@ describe('kirim ke server', () => {
     }
   });
 
+  it('clears trial sales once after the server deletes trial data, then goes back to login', async () => {
+    vi.useFakeTimers();
+    const backend = await backendWithServer();
+    let reset: { id: string; at: string } | null = null;
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/catalog/versi')) return json({ version: 1, reset });
+      if (url.endsWith('/api/catalog')) return json({ products: demoProducts, version: 1 });
+      if (url.endsWith('/api/kasir/pengguna')) return json({ users: [] });
+      return json({ users: [], shifts: [], cashMovements: [], sales: [], rejected: [] }, 500);
+    });
+    const onReset = vi.fn();
+    try {
+      renderHook(() => useSync(backend, vi.fn(), vi.fn(), onReset));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(PRICE_CHECK_EVERY_MS);
+      });
+      expect(onReset).not.toHaveBeenCalled();
+      expect(await backend.pendingSales()).toBe(2);
+
+      reset = { id: 'r1', at: '2026-12-19T00:00:00Z' };
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(PRICE_CHECK_EVERY_MS * 3);
+      });
+      expect(onReset).toHaveBeenCalledTimes(1);
+      expect(await backend.pendingSales()).toBe(0);
+    } finally {
+      fetchMock.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it('tests the connection before saving', async () => {
     const ok = (async () => json({ products: [] })) as typeof fetch;
     expect(await testConnection({ serverUrl: 'https://pos.contoh.id', deviceKey: 'k' }, ok)).toBeNull();

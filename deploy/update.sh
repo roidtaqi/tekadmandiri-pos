@@ -13,6 +13,7 @@ chmod -R a+rX "$APP_DIR"
 install -m 755 deploy/backup.sh /usr/local/bin/tmpos-backup
 install -m 755 deploy/update.sh /usr/local/bin/tmpos-update
 install -m 755 deploy/owner.sh /usr/local/bin/tmpos-pemilik
+install -m 755 deploy/reset.sh /usr/local/bin/tmpos-hapus-percobaan
 systemctl restart tekadmandiri-pos
 sleep 5
 curl -fsS localhost:3000/health >/dev/null && echo "Server sudah versi terbaru: $(git log -1 --format='%h %s')"

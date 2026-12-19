@@ -9,6 +9,7 @@ import { approvalMessage, decideApprovals, decideBody, listApprovals, listApprov
 import { LoginGuard, login, logout, sessionUser, type WebUser } from './auth';
 import { catalogVersion, loadCatalog } from './catalog';
 import type { Db } from './db';
+import { currentReset } from './reset';
 import { kasirSyncBody, receiveFromKasir } from './kasirSync';
 import { createPairingCode, kasirUsers, pairBody, pairWithCode } from './pairing';
 import {
@@ -122,7 +123,8 @@ export function buildApp(db: Db, options: AppOptions = {}): FastifyInstance {
   });
 
   /** Ditanya PC kasir tiap beberapa detik; daftar lengkap hanya diambil bila nomornya berubah. */
-  app.get('/api/catalog/versi', async () => ({ version: await catalogVersion(db) }));
+  /** reset: tanda data percobaan dihapus; PC kasir ikut menghapus salinannya (lihat reset.ts). */
+  app.get('/api/catalog/versi', async () => ({ version: await catalogVersion(db), reset: await currentReset(db) }));
 
   /** Antrean lengkap dari PC kasir: akun, shift, kas keluar/masuk, transaksi. */
   app.post('/api/kasir/sync', async (request, reply) => {

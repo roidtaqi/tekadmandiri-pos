@@ -40,6 +40,7 @@ pub fn run() {
             commands::replace_catalog,
             commands::apply_pairing,
             commands::merge_users,
+            commands::apply_data_reset,
         ])
         .run(tauri::generate_context!())
         .expect("aplikasi kasir gagal dijalankan");

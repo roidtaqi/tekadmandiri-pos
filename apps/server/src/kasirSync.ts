@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Db } from './db';
+import { currentReset } from './reset';
 import { recordSale, saleSchema } from './sales';
 
 const rupiah = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
@@ -77,6 +78,12 @@ function issues(error: z.ZodError): string {
  */
 export async function receiveFromKasir(db: Db, body: z.infer<typeof kasirSyncBody>): Promise<KasirSyncResult> {
   const result: KasirSyncResult = { users: [], shifts: [], cashMovements: [], sales: [], rejected: [] };
+  // Data percobaan dari sebelum dihapus (tmpos-hapus-percobaan) dianggap sudah
+  // diterima tetapi tidak disimpan, supaya tidak masuk lagi ke laporan.
+  const reset = await currentReset(db);
+  const resetAt = reset ? Date.parse(reset.at) : null;
+  const beforeReset = (at: string) => resetAt !== null && Date.parse(at) < resetAt;
+  const skippedShifts = new Set<string>();
 
   for (const raw of body.users) {
     const parsed = userSchema.safeParse(raw);
@@ -102,6 +109,11 @@ export async function receiveFromKasir(db: Db, body: z.infer<typeof kasirSyncBod
       continue;
     }
     const s = parsed.data;
+    if (beforeReset(s.openedAt)) {
+      skippedShifts.add(s.id);
+      result.shifts.push({ id: s.id, closed: s.closedAt !== null });
+      continue;
+    }
     try {
       // Shift yang sudah tutup di server tidak boleh dibuka lagi oleh kiriman lama.
       await db.query(
@@ -142,6 +154,10 @@ export async function receiveFromKasir(db: Db, body: z.infer<typeof kasirSyncBod
       continue;
     }
     const m = parsed.data;
+    if (beforeReset(m.createdAt) || skippedShifts.has(m.shiftId)) {
+      result.cashMovements.push(m.id);
+      continue;
+    }
     try {
       await db.query(
         `INSERT INTO cash_movements (id, shift_id, direction, amount, reason, created_at)
@@ -158,6 +174,11 @@ export async function receiveFromKasir(db: Db, body: z.infer<typeof kasirSyncBod
     const parsed = saleSchema.safeParse(raw);
     if (!parsed.success) {
       result.rejected.push({ kind: 'sale', id: idOf(raw), error: issues(parsed.error) });
+      continue;
+    }
+    const sale = parsed.data;
+    if (beforeReset(sale.createdAt) || (sale.shiftId && skippedShifts.has(sale.shiftId))) {
+      result.sales.push(sale.id);
       continue;
     }
     try {

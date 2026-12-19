@@ -158,7 +158,7 @@ pub fn close_shift(
 
 // ---- Kirim ke server (sync.rs) ----
 
-use crate::sync::{Outbox, Pairing, RemoteUser, Synced, SyncSettings};
+use crate::sync::{DataReset, Outbox, Pairing, RemoteUser, Synced, SyncSettings};
 
 #[tauri::command]
 pub fn sync_settings(state: State<'_, AppState>) -> Result<SyncSettings, String> {
@@ -208,4 +208,11 @@ pub fn apply_pairing(state: State<'_, AppState>, pairing: Pairing) -> Result<(),
 #[tauri::command]
 pub fn merge_users(state: State<'_, AppState>, users: Vec<RemoteUser>) -> Result<usize, String> {
     state.db.lock().map_err(err)?.merge_users(&users)
+}
+
+/// Server sudah menghapus data percobaan: hapus juga penjualan, shift, dan kas
+/// percobaan di PC ini. Mengembalikan banyak baris yang dihapus (0 = tidak ada).
+#[tauri::command]
+pub fn apply_data_reset(state: State<'_, AppState>, reset: DataReset) -> Result<usize, String> {
+    state.db.lock().map_err(err)?.apply_data_reset(&reset)
 }
