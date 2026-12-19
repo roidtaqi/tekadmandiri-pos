@@ -42,6 +42,15 @@ pub struct Pairing {
     pub users: Vec<RemoteUser>,
 }
 
+/// Tanda dari server bahwa data percobaan sudah dihapus (tmpos-hapus-percobaan).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DataReset {
+    pub id: String,
+    /// Waktu hapus (ISO 8601). Data yang dibuat sebelum ini ikut dihapus di PC kasir.
+    pub at: String,
+}
+
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Outbox {
@@ -259,6 +268,37 @@ impl Db {
         tx.commit().map_err(db_err)
     }
 
+    /// Ikut menghapus data percobaan setelah server menghapusnya: penjualan,
+    /// shift, dan kas masuk/keluar yang dibuat sebelum waktu hapus (termasuk
+    /// shift yang masih terbuka). Akun, barang, dan pengaturan tetap.
+    /// Setiap tanda hanya dijalankan sekali. Mengembalikan banyak baris yang dihapus.
+    pub fn apply_data_reset(&mut self, reset: &DataReset) -> Result<usize> {
+        let done: String = self.setting("data_reset_id").map_err(db_err)?;
+        if done == reset.id {
+            return Ok(0);
+        }
+        let tx = self.conn.transaction().map_err(db_err)?;
+        // julianday() memahami zona waktu (+07:00 maupun Z), jadi waktu dari layar dan
+        // dari Rust bisa dibandingkan dengan waktu server.
+        let old_shifts = "SELECT id FROM shifts WHERE julianday(opened_at) < julianday(?1)";
+        let mut deleted = 0;
+        for sql in [
+            format!("DELETE FROM sales WHERE julianday(created_at) < julianday(?1) OR shift_id IN ({old_shifts})"),
+            format!("DELETE FROM cash_movements WHERE julianday(created_at) < julianday(?1) OR shift_id IN ({old_shifts})"),
+            "DELETE FROM shifts WHERE julianday(opened_at) < julianday(?1)".to_string(),
+        ] {
+            deleted += tx.execute(&sql, [&reset.at]).map_err(db_err)?;
+        }
+        tx.execute(
+            "INSERT INTO settings (key, value) VALUES ('data_reset_id', ?1)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            [serde_json::to_string(&reset.id).map_err(|e| e.to_string())?],
+        )
+        .map_err(db_err)?;
+        tx.commit().map_err(db_err)?;
+        Ok(deleted)
+    }
+
     /// Jumlah data (semua jenis) yang belum terkirim.
     pub fn pending_count(&self) -> Result<i64> {
         self.conn
@@ -320,6 +360,38 @@ mod tests {
         db.mark_synced(&Synced { shifts: vec![SyncedShift { id: shift.id, closed: true }], ..Default::default() }, "t")
             .unwrap();
         assert_eq!(db.pending_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn data_reset_removes_trial_sales_shifts_and_cash_once() {
+        let mut db = Db::in_memory().unwrap();
+        let admin = db.create_first_admin("Bu Admin", "123456").unwrap();
+        let kasir = db.add_user(&admin.id, "123456", "Siti", "1111", Role::Kasir).unwrap();
+        let shift = db.open_shift(&kasir.id, "1111", 50000, None).unwrap();
+        db.add_cash_movement(&shift.id, "OUT", 2000, "coba").unwrap();
+        let sale = json!({ "id": "s1", "createdAt": "2026-12-19T02:00:00.000Z", "shiftId": shift.id,
+            "payments": [{ "method": "CASH", "amount": 5000 }] });
+        db.save_sale(&sale, "20261219").unwrap();
+        db.set_setting("pc_number", &2).unwrap();
+
+        // Waktu hapus di masa depan (zona +07:00): semuanya data percobaan, termasuk shift yang masih buka.
+        let reset = DataReset { id: "r1".into(), at: "2999-01-01T07:00:00+07:00".into() };
+        assert_eq!(db.apply_data_reset(&reset).unwrap(), 3);
+        assert_eq!(db.pending_count().unwrap(), 2); // tinggal dua akun
+        assert!(db.current_shift().unwrap().is_none());
+        assert_eq!(db.list_users().unwrap().len(), 2);
+        assert_eq!(db.pc_number().unwrap(), 2);
+        // Nomor struk hari itu mulai dari 1 lagi.
+        let shift = db.open_shift(&kasir.id, "1111", 0, None).unwrap();
+        let again = json!({ "id": "s2", "createdAt": "2026-12-19T03:00:00Z", "shiftId": shift.id, "payments": [] });
+        assert_eq!(db.save_sale(&again, "20261219").unwrap(), "TM2-20261219-0001");
+        // Tanda yang sama tidak menghapus lagi.
+        assert_eq!(db.apply_data_reset(&reset).unwrap(), 0);
+
+        // Tanda baru di masa lalu: data sesudahnya tetap.
+        let old = DataReset { id: "r2".into(), at: "2026-12-19T00:00:00Z".into() };
+        assert_eq!(db.apply_data_reset(&old).unwrap(), 0);
+        assert!(db.current_shift().unwrap().is_some());
     }
 
     #[test]

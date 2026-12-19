@@ -100,6 +100,13 @@ export interface RemoteUser {
   createdAt: string;
 }
 
+/** Tanda dari server bahwa data percobaan sudah dihapus (tmpos-hapus-percobaan). */
+export interface DataReset {
+  id: string;
+  /** Waktu hapus (ISO 8601). Penjualan, shift, dan kas sebelum ini ikut dihapus di PC kasir. */
+  at: string;
+}
+
 /** Hasil memasang PC baru dengan kode 6 angka dari web pemilik. */
 export interface Pairing extends SyncSettings {
   /** Nomor PC kasir ini; dipakai di nomor struk (TM2-..., TM3-...). */
@@ -151,6 +158,8 @@ export interface KasirBackend {
   applyPairing(pairing: Pairing): Promise<void>;
   /** Menyalin akun terbaru dari server; mengembalikan banyak akun yang berubah. */
   mergeUsers(users: RemoteUser[]): Promise<number>;
+  /** Ikut menghapus data percobaan sesudah server menghapusnya; mengembalikan banyak baris yang dihapus. */
+  applyDataReset(reset: DataReset): Promise<number>;
 
   // Akun dan shift. Semua aturan ditegakkan di sini (Rust), bukan hanya di layar.
   staffStatus(): Promise<StaffStatus>;

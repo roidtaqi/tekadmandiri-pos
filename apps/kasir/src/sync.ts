@@ -1,6 +1,6 @@
 import type { Product } from '@tm/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { KasirBackend, Pairing, RemoteUser, Synced, SyncSettings } from './backend';
+import type { DataReset, KasirBackend, Pairing, RemoteUser, Synced, SyncSettings } from './backend';
 
 /**
  * Alamat server bawaan, ditanam saat installer dibuat (lihat
@@ -111,13 +111,32 @@ export async function pullCatalog(backend: KasirBackend, fetchFn: Fetch = fetch)
  * null bila server tidak bisa dihubungi atau belum mengenal nomor versi.
  */
 export async function checkCatalogVersion(backend: KasirBackend, fetchFn: Fetch = fetch): Promise<number | null> {
+  return (await checkServer(backend, fetchFn))?.version ?? null;
+}
+
+/** Jawaban kecil yang ditanyakan tiap 10 detik. */
+export interface ServerCheck {
+  version: number | null;
+  /** Tanda data percobaan sudah dihapus di server; null bila belum pernah. */
+  reset: DataReset | null;
+}
+
+function isDataReset(value: unknown): value is DataReset {
+  return (
+    typeof value === 'object' && value !== null &&
+    typeof (value as DataReset).id === 'string' && typeof (value as DataReset).at === 'string'
+  );
+}
+
+/** Menanyakan nomor versi daftar barang dan tanda hapus data percobaan. null bila server tidak bisa dihubungi. */
+export async function checkServer(backend: KasirBackend, fetchFn: Fetch = fetch): Promise<ServerCheck | null> {
   const settings = await backend.syncSettings();
   if (!settings.serverUrl) return null;
   try {
     const response = await call(fetchFn, `${settings.serverUrl}/api/catalog/versi`, { headers: authHeaders(settings) });
     if (!response.ok) return null;
-    const { version } = (await response.json()) as { version?: unknown };
-    return typeof version === 'number' ? version : null;
+    const { version, reset } = (await response.json()) as { version?: unknown; reset?: unknown };
+    return { version: typeof version === 'number' ? version : null, reset: isDataReset(reset) ? reset : null };
   } catch {
     return null;
   }
@@ -198,11 +217,14 @@ const CATALOG_EVERY_MS = 5 * 60_000;
  * transaksi baru. Tiap 10 detik kasir menanyakan nomor versi daftar barang;
  * bila harga berubah, daftar barang langsung diambil ulang. Daftar barang
  * (termasuk stok) dan akun kasir tetap diambil lengkap saat mulai dan tiap 5 menit.
+ * Bila server memberi tanda data percobaan sudah dihapus, PC ini ikut menghapus
+ * penjualan/shift/kas percobaannya lalu memanggil onDataReset (kembali ke layar masuk).
  */
 export function useSync(
   backend: KasirBackend,
   onCatalog: (products: Product[]) => void,
   onUsersChanged: () => void = () => {},
+  onDataReset: () => void = () => {},
 ) {
   const [state, setState] = useState<SyncState>({ kind: 'off', pending: 0 });
   const running = useRef(false);
@@ -211,6 +233,8 @@ export function useSync(
   onCatalogRef.current = onCatalog;
   const onUsersRef = useRef(onUsersChanged);
   onUsersRef.current = onUsersChanged;
+  const onResetRef = useRef(onDataReset);
+  onResetRef.current = onDataReset;
 
   const push = useCallback(async () => {
     if (running.current) {
@@ -254,11 +278,20 @@ export function useSync(
 
   const checkPrices = useCallback(async () => {
     if (pulling.current) return;
-    const version = await checkCatalogVersion(backend);
-    if (version !== null && version !== knownVersion.current) await pullProducts();
+    const check = await checkServer(backend);
+    if (!check) return;
+    if (check.reset) {
+      try {
+        if ((await backend.applyDataReset(check.reset)) > 0) onResetRef.current();
+      } catch (error) {
+        setState({ kind: 'error', pending: 0, message: `Gagal menghapus data percobaan: ${String(error)}` });
+      }
+    }
+    if (check.version !== null && check.version !== knownVersion.current) await pullProducts();
   }, [backend, pullProducts]);
 
   useEffect(() => {
+    void checkPrices();
     void push();
     void refreshCatalog();
     const pushTimer = window.setInterval(() => void push(), PUSH_EVERY_MS);

@@ -86,6 +86,7 @@ export function createDemoBackend(
   const sales: SaleRecord[] = [];
   const synced = new Set<string>();
   let settings: SyncSettings = { serverUrl: '', deviceKey: '' };
+  let resetDone = '';
   const printed: { lines: ReceiptLine[]; openDrawer: boolean }[] = [];
   const staff = createDemoStaff(sales, options);
   return {
@@ -117,6 +118,14 @@ export function createDemoBackend(
     async markSynced(result) {
       for (const id of result.sales) synced.add(id);
       return sales.filter((sale) => !synced.has(sale.id)).length;
+    },
+    async applyDataReset(reset) {
+      if (resetDone === reset.id) return 0;
+      resetDone = reset.id;
+      const cutoff = Date.parse(reset.at);
+      const before = sales.length;
+      sales.splice(0, sales.length, ...sales.filter((sale) => Date.parse(sale.createdAt) >= cutoff));
+      return before - sales.length;
     },
     async replaceCatalog(next) {
       products = next;

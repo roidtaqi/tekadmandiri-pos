@@ -32,6 +32,12 @@ export function App({ backend: injected }: { backend?: KasirBackend }) {
     backend,
     (catalog) => setLoaded((prev) => (prev ? { ...prev, catalog } : prev)),
     refreshStatus,
+    () => {
+      // Data percobaan dihapus di server: shift yang terbuka juga terhapus, kembali ke layar masuk.
+      setClosing(false);
+      setShift(null);
+      refreshStatus();
+    },
   );
 
   useEffect(() => {

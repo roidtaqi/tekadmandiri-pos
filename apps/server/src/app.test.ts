@@ -4,6 +4,7 @@ import { buildApp } from './app';
 import { upsertOwner } from './auth';
 import { createPool, type Db } from './db';
 import { migrate } from './migrate';
+import { resetTrialData } from './reset';
 
 /**
  * Tes ini butuh PostgreSQL sungguhan. Isi TEST_DATABASE_URL untuk menjalankannya,
@@ -31,7 +32,7 @@ describe.skipIf(!url)('server API', () => {
   });
 
   beforeEach(async () => {
-    await db.query('TRUNCATE stock_receipts, profit_rules, price_change_requests, kasir_pairing_codes, kasir_pcs, web_sessions, sales, cash_movements, shifts, users, stock_movements, price_tiers, product_units, products, categories CASCADE');
+    await db.query('TRUNCATE data_reset, stock_receipts, profit_rules, price_change_requests, kasir_pairing_codes, kasir_pcs, web_sessions, sales, cash_movements, shifts, users, stock_movements, price_tiers, product_units, products, categories CASCADE');
     await db.query('UPDATE pricing_settings SET rounding = 500, ppn_percent = 11');
     const category = await db.query<{ id: string }>(`INSERT INTO categories (name) VALUES ('Mi Instan') RETURNING id`);
     const product = await db.query<{ id: string }>(
@@ -810,5 +811,65 @@ describe.skipIf(!url)('server API', () => {
     const last = await app.inject({ method: 'POST', url: `/web-api/akun-admin/${second}/hapus`, headers: owner });
     expect(last.statusCode).toBe(409);
     expect((await app.inject({ method: 'POST', url: `/web-api/akun-admin/${first}/hapus`, headers: owner })).statusCode).toBe(404);
+  });
+
+  it('deletes trial data but keeps products, prices, accounts and paired PCs', async () => {
+    await upsertOwner(db, 'Pak Owner', 'reset@toko.id', 'rahasia123');
+    const ok = await app.inject({ method: 'POST', url: '/web-api/masuk', payload: { email: 'reset@toko.id', password: 'rahasia123' } });
+    const web = { authorization: `Bearer ${ok.json().token}` };
+    const dus = (await db.query<{ id: string }>(`SELECT id FROM product_units WHERE name = 'DUS'`)).rows[0]!.id;
+    await app.inject({ method: 'POST', url: '/web-api/harga/untung', headers: web, payload: { kind: 'DEFAULT', percent: 20 } });
+    await db.query(`INSERT INTO kasir_pcs (number) VALUES (2)`);
+
+    // Percobaan: kasir berjualan, barang datang mengubah modal, stok dihitung.
+    const kasirId = randomUUID();
+    const shiftId = randomUUID();
+    const shift = { id: shiftId, cashierId: kasirId, openedAt: new Date(Date.now() - 3_600_000).toISOString(), openingCounted: 100000,
+      openingExpected: null, openingReason: null, closedAt: null, countedNotes: null, countedCash: null, expectedCash: null,
+      closingReason: null, approvedBy: null, leftInDrawer: null };
+    const movement = { id: randomUUID(), shiftId, direction: 'OUT', amount: 5000, reason: 'Coba', createdAt: new Date(Date.now() - 1_800_000).toISOString() };
+    const trialSale = sale({ cashierId: kasirId, shiftId, createdAt: new Date(Date.now() - 1_800_000).toISOString() });
+    const trial = {
+      users: [{ id: kasirId, name: 'Siti', role: 'KASIR', isActive: true, createdAt: '2026-12-11T00:00:00+08:00' }],
+      shifts: [shift], cashMovements: [movement], sales: [trialSale],
+    };
+    expect((await app.inject({ method: 'POST', url: '/api/kasir/sync', headers: auth, payload: trial })).json().rejected).toEqual([]);
+    await app.inject({ method: 'POST', url: '/web-api/stok/masuk', headers: web,
+      payload: { items: [{ productId, unitId: dus, qty: 1, unitCost: 160000 }] } });
+    await app.inject({ method: 'POST', url: '/web-api/stok/hitung', headers: web, payload: { items: [{ productId, counted: 7 }] } });
+    expect((await db.query(`SELECT avg_cost FROM products WHERE id = $1`, [productId])).rows[0].avg_cost).not.toBe(2900);
+    const before = (await app.inject({ method: 'GET', url: '/api/catalog/versi', headers: auth })).json();
+    expect(before.reset).toBeNull();
+
+    const { counts, reset } = await resetTrialData(db);
+    expect(counts).toMatchObject({ sales: 1, shifts: 1, cashMovements: 1, stockReceipts: 1, productsWithStock: 1, costsRestored: 1 });
+
+    for (const table of ['sales', 'sale_items', 'shifts', 'cash_movements', 'stock_receipts', 'stock_movements', 'audit_log']) {
+      expect((await db.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n, table).toBe(0);
+    }
+    expect((await db.query(`SELECT stock, counted_at, avg_cost FROM products WHERE id = $1`, [productId])).rows[0])
+      .toEqual({ stock: 0, counted_at: null, avg_cost: 2900 });
+    expect((await db.query(`SELECT count(*)::int AS n FROM price_tiers`)).rows[0].n).toBe(3);
+    expect((await db.query(`SELECT count(*)::int AS n FROM users`)).rows[0].n).toBe(2);
+    expect((await db.query(`SELECT count(*)::int AS n FROM profit_rules`)).rows[0].n).toBe(1);
+    expect((await db.query(`SELECT count(*)::int AS n FROM kasir_pcs`)).rows[0].n).toBe(1);
+    // Web pemilik masih masuk dengan sesi yang sama.
+    expect((await app.inject({ method: 'GET', url: '/web-api/stok/beli', headers: web })).statusCode).toBe(200);
+
+    // PC kasir mendapat tanda hapus, dan versi barang naik supaya stok diambil ulang.
+    const after = (await app.inject({ method: 'GET', url: '/api/catalog/versi', headers: auth })).json();
+    expect(after.reset).toEqual(reset);
+    expect(after.version).toBeGreaterThan(before.version);
+
+    // Kiriman ulang data percobaan diterima tetapi tidak disimpan; penjualan baru tetap masuk.
+    const newShift = { ...shift, id: randomUUID(), openedAt: new Date(Date.now() + 1000).toISOString() };
+    const newSale = sale({ cashierId: kasirId, shiftId: newShift.id, createdAt: new Date(Date.now() + 2000).toISOString() });
+    const lateMovement = { ...movement, id: randomUUID(), createdAt: new Date(Date.now() + 1000).toISOString() };
+    const res = (await app.inject({ method: 'POST', url: '/api/kasir/sync', headers: auth,
+      payload: { ...trial, shifts: [shift, newShift], cashMovements: [movement, lateMovement], sales: [trialSale, newSale] } })).json();
+    expect(res).toMatchObject({ sales: [trialSale.id, newSale.id], cashMovements: [movement.id, lateMovement.id], rejected: [] });
+    expect((await db.query(`SELECT id FROM sales`)).rows).toEqual([{ id: newSale.id }]);
+    expect((await db.query(`SELECT id FROM shifts`)).rows).toEqual([{ id: newShift.id }]);
+    expect((await db.query(`SELECT count(*)::int AS n FROM cash_movements`)).rows[0].n).toBe(0);
   });
 });

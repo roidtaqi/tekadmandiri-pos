@@ -51,6 +51,7 @@ export function createTauriBackend(): KasirBackend {
     markSynced: (synced) => invoke<number>('mark_synced', { synced }),
     applyPairing: (pairing) => invoke<void>('apply_pairing', { pairing }),
     mergeUsers: (users) => invoke<number>('merge_users', { users }),
+    applyDataReset: (reset) => invoke<number>('apply_data_reset', { reset }),
     async replaceCatalog(products) {
       await invoke<void>('replace_catalog', { products });
       sample = false;
