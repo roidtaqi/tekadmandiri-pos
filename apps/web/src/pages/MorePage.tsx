@@ -86,6 +86,17 @@ export function MorePage({ user, onSignOut }: { user: WebUser; onSignOut: () => 
           </span>
         </a>
       )}
+      {user.role === 'PEMILIK' && (
+        <a href="#kasir" className="card link-card">
+          <span className="link-card-text">
+            <strong>Karyawan Kasir</strong>
+            <span className="muted small">Lihat atau hapus kasir</span>
+          </span>
+          <span className="chevron" aria-hidden="true">
+            ›
+          </span>
+        </a>
+      )}
       <section className="card">
         <strong>Pasang di layar utama HP</strong>
         <p className="muted">

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, getToken, setToken, type WebUser } from './api';
 import { AdminPage } from './pages/AdminPage';
+import { KasirStaffPage } from './pages/KasirStaffPage';
 import { ApprovalsPage } from './pages/ApprovalsPage';
 import { LoginPage } from './pages/LoginPage';
 import { MorePage } from './pages/MorePage';
@@ -13,8 +14,8 @@ import { SummaryPage } from './pages/SummaryPage';
 
 type Tab = 'ringkasan' | 'penjualan' | 'barang' | 'stok' | 'persetujuan' | 'shift' | 'lainnya';
 /** Halaman tanpa tombol menu sendiri; tombol menu induknya yang menyala. */
-type Page = Tab | 'admin' | 'untung';
-const PARENT: Record<'admin' | 'untung', Tab> = { admin: 'lainnya', untung: 'stok' };
+type Page = Tab | 'admin' | 'kasir' | 'untung';
+const PARENT: Record<'admin' | 'kasir' | 'untung', Tab> = { admin: 'lainnya', kasir: 'lainnya', untung: 'stok' };
 
 // short: label di menu bawah HP yang sempit (7 menu); label lengkap di laptop.
 const TABS: { id: Tab; label: string; short?: string; icon: string }[] = [
@@ -29,7 +30,7 @@ const TABS: { id: Tab; label: string; short?: string; icon: string }[] = [
 
 function tabFromHash(): Page {
   const id = location.hash.slice(1);
-  if (id === 'admin' || id === 'untung') return id;
+  if (id === 'admin' || id === 'kasir' || id === 'untung') return id;
   return TABS.some((t) => t.id === id) ? (id as Tab) : 'ringkasan';
 }
 
@@ -38,7 +39,7 @@ export function App() {
   const [user, setUser] = useState<WebUser | null>(null);
   const [checking, setChecking] = useState(() => !!getToken());
   const [tab, setTab] = useState<Page>(tabFromHash);
-  const activeTab: Tab = tab === 'admin' || tab === 'untung' ? PARENT[tab] : tab;
+  const activeTab: Tab = tab === 'admin' || tab === 'kasir' || tab === 'untung' ? PARENT[tab] : tab;
   // Jumlah harga dari admin yang belum dicek pemilik, tampil sebagai angka merah di menu.
   const [pending, setPending] = useState(0);
 
@@ -123,6 +124,8 @@ export function App() {
         {tab === 'lainnya' && <MorePage user={user} onSignOut={signOut} />}
         {tab === 'untung' && <ProfitPage onExpired={onExpired} />}
         {tab === 'admin' && (user.role === 'PEMILIK' ? <AdminPage onExpired={onExpired} /> : <MorePage user={user} onSignOut={signOut} />)}
+        {tab === 'kasir' &&
+          (user.role === 'PEMILIK' ? <KasirStaffPage onExpired={onExpired} /> : <MorePage user={user} onSignOut={signOut} />)}
       </main>
     </div>
   );
