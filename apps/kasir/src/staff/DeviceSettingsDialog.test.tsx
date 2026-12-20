@@ -30,6 +30,13 @@ describe('Pengaturan Alat', () => {
     await user.click(screen.getByRole('button', { name: 'Buka Laci' }));
     expect(backend.tests.at(-1)?.devices.drawer).toEqual({ kind: 'port', path: 'COM3' });
 
+    // Laci USB yang butuh program pabrik: admin mengisi letak programnya.
+    await user.selectOptions(screen.getByLabelText('Laci uang'), 'Laci USB dengan program dari pabriknya');
+    await user.type(screen.getByLabelText('Letak program pembuka laci'), 'C:\\Laci\\buka.exe');
+    await user.click(screen.getByRole('button', { name: 'Buka Laci' }));
+    expect(backend.tests.at(-1)?.devices.drawer).toEqual({ kind: 'program', path: 'C:\\Laci\\buka.exe' });
+    await user.selectOptions(screen.getByLabelText('Laci uang'), 'Dicolok ke PC, port COM3');
+
     await user.clear(screen.getByLabelText('Alamat'));
     await user.type(screen.getByLabelText('Alamat'), 'Jl. Merdeka 1');
     await user.click(screen.getByRole('button', { name: /Simpan/ }));

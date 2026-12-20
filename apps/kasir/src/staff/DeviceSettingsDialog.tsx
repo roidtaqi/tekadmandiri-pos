@@ -37,8 +37,9 @@ function drawerValue(d: DrawerConfig): string {
   return d.kind;
 }
 
-function toDrawer(value: string): DrawerConfig {
+function toDrawer(value: string, programPath: string): DrawerConfig {
   if (value.startsWith('p:')) return { kind: 'port', path: value.slice(2) };
+  if (value === 'program') return { kind: 'program', path: programPath };
   return value === 'none' ? { kind: 'none' } : { kind: 'printer' };
 }
 
@@ -62,6 +63,7 @@ export function DeviceSettingsDialog({ backend, users, onSaved, onClose }: Devic
   const [printer, setPrinter] = useState('none');
   const [columns, setColumns] = useState(32);
   const [drawer, setDrawer] = useState('printer');
+  const [drawerProgram, setDrawerProgram] = useState('');
   const [storeName, setStoreName] = useState('');
   const [address, setAddress] = useState('');
   const [phone, setPhone] = useState('');
@@ -89,6 +91,7 @@ export function DeviceSettingsDialog({ backend, users, onSaved, onClose }: Devic
         setPrinter(printerValue(devices.printer));
         setColumns(devices.columns);
         setDrawer(drawerValue(devices.drawer));
+        if (devices.drawer.kind === 'program') setDrawerProgram(devices.drawer.path);
         setStoreName(store.name);
         setAddress(store.address);
         setPhone(store.phone);
@@ -101,7 +104,7 @@ export function DeviceSettingsDialog({ backend, users, onSaved, onClose }: Devic
 
   useEffect(() => () => window.clearTimeout(noEnterTimer.current), []);
 
-  const current = (): DeviceSettings => ({ printer: toPrinter(printer), columns, drawer: toDrawer(drawer) });
+  const current = (): DeviceSettings => ({ printer: toPrinter(printer), columns, drawer: toDrawer(drawer, drawerProgram) });
 
   // Hasil tes tampil tepat di bawah tombolnya, supaya admin langsung melihatnya.
   const run = async (at: 'print' | 'drawer', action: () => Promise<void>, done: string) => {
@@ -268,8 +271,21 @@ export function DeviceSettingsDialog({ backend, users, onSaved, onClose }: Devic
                 Dicolok ke PC, port {value.slice(2)}
               </option>
             ))}
+            <option value="program">Laci USB dengan program dari pabriknya</option>
             <option value="none">Tidak ada laci</option>
           </select>
+          {drawer === 'program' && (
+            <label className="field-label">
+              Letak program pembuka laci
+              <input
+                className="input-big"
+                aria-label="Letak program pembuka laci"
+                placeholder={'C:\\Program Files\\Pabrik Laci\\BukaLaci.exe'}
+                value={drawerProgram}
+                onChange={(e) => setDrawerProgram(e.target.value)}
+              />
+            </label>
+          )}
           {loaded && ports.length === 0 && (
             <p className="hint">Belum ada port di PC ini. Bila laci dicolok ke PC, colok dulu lalu tekan Cari Ulang.</p>
           )}

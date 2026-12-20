@@ -87,8 +87,12 @@ export interface SavedSale {
 /** Printer struk: nama printer Windows, atau port (COM3, /dev/usb/lp0). */
 export type PrinterConfig = { kind: 'none' } | { kind: 'windows'; name: string } | { kind: 'port'; path: string };
 
-/** Laci uang: lewat kabel ke printer, ke port PC sendiri, atau tidak ada. */
-export type DrawerConfig = { kind: 'printer' } | { kind: 'port'; path: string } | { kind: 'none' };
+/** Laci uang: lewat kabel ke printer, ke port PC sendiri, program dari pabrik laci, atau tidak ada. */
+export type DrawerConfig =
+  | { kind: 'printer' }
+  | { kind: 'port'; path: string }
+  | { kind: 'program'; path: string }
+  | { kind: 'none' };
 
 /** Pengaturan Alat: printer, lebar struk (huruf per baris), dan laci. */
 export interface DeviceSettings {

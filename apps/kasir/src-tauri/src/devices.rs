@@ -16,6 +16,8 @@ pub enum DrawerConfig {
     Printer,
     /// Laci dicolok ke PC dan tampil sebagai port, misalnya COM3.
     Port { path: String },
+    /// Laci USB yang hanya bisa dibuka dengan program dari pabriknya (file .exe).
+    Program { path: String },
     /// Tidak ada laci, atau laci dibuka dengan kunci.
     None,
 }
@@ -58,10 +60,14 @@ impl DeviceSettings {
             }
             _ => {}
         }
-        if let DrawerConfig::Port { path } = &self.drawer {
-            if path.trim().is_empty() {
-                return Err("Isi port laci dulu, misalnya COM3.".into());
+        match &self.drawer {
+            DrawerConfig::Port { path } if path.trim().is_empty() => {
+                return Err("Isi port laci dulu, misalnya COM3.".into())
             }
+            DrawerConfig::Program { path } if path.trim().is_empty() => {
+                return Err("Isi letak program pembuka laci dulu.".into())
+            }
+            _ => {}
         }
         Ok(())
     }
@@ -103,10 +109,11 @@ impl DeviceSettings {
                 bytes.extend(escpos::drawer_kick());
                 printer::send(&self.printer, &bytes).map_err(|e| format!("Laci tidak terbuka: {e}"))
             }
-            DrawerConfig::Port { .. } => self.open_port_drawer(),
+            DrawerConfig::Port { .. } | DrawerConfig::Program { .. } => self.open_port_drawer(),
         }
     }
 
+    /// Laci yang tidak lewat printer: port PC sendiri atau program dari pabrik.
     fn open_port_drawer(&self) -> Result<(), String> {
         match &self.drawer {
             DrawerConfig::Port { path } => printer::send(
@@ -116,12 +123,47 @@ impl DeviceSettings {
                 &escpos::drawer_kick(),
             )
             .map_err(|e| format!("Laci tidak terbuka: {e}")),
+            DrawerConfig::Program { path } => {
+                run_program(path.trim()).map_err(|e| format!("Laci tidak terbuka: {e}"))
+            }
             _ => Ok(()),
         }
     }
 
     pub fn print_test_page(&self) -> Result<(), String> {
         printer::send(&self.printer, &escpos::test_page(self.width()))
+    }
+}
+
+/// Batas waktu program pembuka laci; kasir tidak boleh menunggu lama.
+const PROGRAM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Menjalankan program pembuka laci (tanpa jendela hitam di Windows).
+fn run_program(path: &str) -> Result<(), String> {
+    let mut command = std::process::Command::new(path);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("program {path} tidak bisa dijalankan ({e})"))?;
+    let started = std::time::Instant::now();
+    loop {
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(status) if status.success() => return Ok(()),
+            Some(status) => {
+                return Err(format!(
+                    "program {path} gagal (kode {})",
+                    status.code().unwrap_or(-1)
+                ))
+            }
+            // Program yang masih jalan sesudah batas waktu dibiarkan; laci biasanya sudah terbuka.
+            None if started.elapsed() >= PROGRAM_TIMEOUT => return Ok(()),
+            None => std::thread::sleep(std::time::Duration::from_millis(50)),
+        }
     }
 }
 
@@ -341,6 +383,41 @@ mod tests {
         let problem = d.print(&[escpos::ReceiptLine::Divider], true).unwrap();
         assert!(problem.unwrap().contains("Laci tidak terbuka"));
         assert!(!std::fs::read(printer_file.path()).unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn drawer_program_is_run_and_its_failure_reported() {
+        let ok = DeviceSettings {
+            drawer: DrawerConfig::Program {
+                path: "/usr/bin/true".into(),
+            },
+            ..Default::default()
+        };
+        assert!(ok.validate().is_ok());
+        ok.open_drawer().unwrap();
+        let bad = DeviceSettings {
+            drawer: DrawerConfig::Program {
+                path: "/usr/bin/false".into(),
+            },
+            ..Default::default()
+        };
+        assert!(bad.open_drawer().unwrap_err().contains("gagal"));
+        let missing = DeviceSettings {
+            drawer: DrawerConfig::Program {
+                path: "/tidak/ada.exe".into(),
+            },
+            ..Default::default()
+        };
+        assert!(missing
+            .open_drawer()
+            .unwrap_err()
+            .contains("tidak bisa dijalankan"));
+        let empty = DeviceSettings {
+            drawer: DrawerConfig::Program { path: " ".into() },
+            ..Default::default()
+        };
+        assert!(empty.validate().unwrap_err().contains("program"));
     }
 
     #[test]
