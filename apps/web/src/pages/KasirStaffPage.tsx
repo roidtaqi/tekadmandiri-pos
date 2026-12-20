@@ -47,7 +47,7 @@ export function KasirStaffPage({ onExpired }: { onExpired: () => void }) {
   return (
     <div className="page">
       <header className="page-head sticky">
-        <a href="#lainnya" className="back-link">
+        <a href="#lainnya" className="back-link" data-back="ya">
           ‹ Lainnya
         </a>
         <h1>Karyawan Kasir</h1>

@@ -58,7 +58,7 @@ export function ProfitPage({ onExpired }: { onExpired: () => void }) {
       <header className="page-head sticky">
         <div className="row-head">
           <h1>Persen untung</h1>
-          <a className="btn btn-grey btn-small" href="#stok">
+          <a className="btn btn-grey btn-small" href="#stok" data-back="ya">
             Kembali
           </a>
         </div>
