@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, getToken, setToken, type WebUser } from './api';
 import { AdminPage } from './pages/AdminPage';
 import { KasirStaffPage } from './pages/KasirStaffPage';
@@ -17,7 +17,7 @@ type Tab = 'ringkasan' | 'penjualan' | 'barang' | 'stok' | 'persetujuan' | 'shif
 type Page = Tab | 'admin' | 'kasir' | 'untung';
 const PARENT: Record<'admin' | 'kasir' | 'untung', Tab> = { admin: 'lainnya', kasir: 'lainnya', untung: 'stok' };
 
-// short: label di menu bawah HP yang sempit (7 menu); label lengkap di laptop.
+// short: label di menu bawah HP (bisa digeser ke samping); label lengkap di laptop.
 const TABS: { id: Tab; label: string; short?: string; icon: string }[] = [
   { id: 'ringkasan', label: 'Ringkasan', icon: 'M3 12 12 4l9 8M5 10v10h14V10' },
   { id: 'penjualan', label: 'Penjualan', short: 'Jualan', icon: 'M4 20V10M10 20V4M16 20v-7M22 20H2' },
@@ -83,6 +83,8 @@ export function App() {
     setUser(null);
   }, []);
 
+  const { navRef, edges } = useTabScroller(activeTab, !!user);
+
   if (checking) return <div className="splash">Membuka...</div>;
   if (!user) {
     return (
@@ -97,13 +99,15 @@ export function App() {
 
   return (
     <div className="shell">
-      <nav className="tabs" aria-label="Menu">
+      <div className="tabs-bar">
+      <nav ref={navRef} className={`tabs ${edges.left ? 'more-left' : ''} ${edges.right ? 'more-right' : ''}`} aria-label="Menu">
         <div className="tabs-brand">Tekad Mandiri</div>
         {TABS.map((t) => (
           <a key={t.id} href={`#${t.id}`} className={`tab ${activeTab === t.id ? 'active' : ''}`} aria-current={activeTab === t.id}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d={t.icon} />
             </svg>
+            <span className="tab-pill" aria-hidden="true" />
             <span className="tab-label">{t.label}</span>
             {t.short && <span className="tab-short">{t.short}</span>}
             {t.id === 'persetujuan' && pending > 0 && (
@@ -114,7 +118,8 @@ export function App() {
           </a>
         ))}
       </nav>
-      <main className="content">
+      </div>
+      <main key={tab} className="content page-enter">
         {tab === 'ringkasan' && <SummaryPage onExpired={onExpired} />}
         {tab === 'penjualan' && <SalesPage onExpired={onExpired} />}
         {tab === 'barang' && <ProductsPage onExpired={onExpired} role={user.role} />}
@@ -129,4 +134,46 @@ export function App() {
       </main>
     </div>
   );
+}
+
+/**
+ * Menu bawah HP bisa digeser ke samping. Menu yang aktif digeser ke tengah,
+ * dan tepi kiri/kanan memudar selama masih ada menu yang tersembunyi di sana.
+ * Di laptop menu tidak bisa digeser, jadi kode ini tidak berbuat apa-apa.
+ */
+function useTabScroller(active: Tab, ready: boolean) {
+  const navRef = useRef<HTMLElement>(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+  const first = useRef(true);
+
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav) return;
+    const update = () => {
+      const max = nav.scrollWidth - nav.clientWidth;
+      const left = max > 1 && nav.scrollLeft > 4;
+      const right = max > 1 && nav.scrollLeft < max - 4;
+      setEdges((e) => (e.left === left && e.right === right ? e : { left, right }));
+    };
+    update();
+    nav.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update);
+    return () => {
+      nav.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+    };
+  }, [ready]);
+
+  useEffect(() => {
+    const nav = navRef.current;
+    const tab = nav?.querySelector<HTMLElement>('.tab.active');
+    if (!nav || !tab || nav.scrollWidth <= nav.clientWidth) return;
+    const left = tab.offsetLeft - (nav.clientWidth - tab.offsetWidth) / 2;
+    // Saat baru dibuka langsung loncat; saat pindah menu bergeser halus.
+    const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    nav.scrollTo({ left, behavior: first.current || calm ? 'auto' : 'smooth' });
+    first.current = false;
+  }, [active, ready]);
+
+  return { navRef, edges };
 }

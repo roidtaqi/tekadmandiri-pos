@@ -34,7 +34,7 @@ export function BarChart({ days }: { days: { date: string; total: number }[] }) 
           >
             <span
               className={`bar ${i === days.length - 1 ? 'today' : ''}`}
-              style={{ height: `${Math.max(d.total > 0 ? 3 : 0, (d.total / max) * 100)}%` }}
+              style={{ height: `${Math.max(d.total > 0 ? 3 : 0, (d.total / max) * 100)}%`, animationDelay: `${i * 40}ms` }}
             />
             <span className="bar-label">{dayInitial(d.date)}</span>
           </button>
