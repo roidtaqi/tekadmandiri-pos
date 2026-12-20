@@ -120,3 +120,45 @@ export async function deleteAdmin(db: Db, id: string, ownerId: string): Promise<
   ]);
   return 'ok';
 }
+
+/** Karyawan kasir (masuk aplikasi kasir dengan PIN), untuk halaman Karyawan Kasir di web pemilik. */
+export interface KasirAccount {
+  id: string;
+  name: string;
+  /** Shift terakhir dibuka, bila pernah. */
+  lastShift: string | null;
+  /** Sedang memegang shift yang belum ditutup. */
+  shiftOpen: boolean;
+}
+
+export async function listKasir(db: Db): Promise<KasirAccount[]> {
+  const { rows } = await db.query<KasirAccount>(
+    `SELECT u.id, u.name,
+       (SELECT max(s.opened_at) FROM shifts s WHERE s.cashier_id = u.id) AS "lastShift",
+       EXISTS (SELECT 1 FROM shifts s WHERE s.cashier_id = u.id AND s.closed_at IS NULL) AS "shiftOpen"
+     FROM users u WHERE u.role = 'KASIR' AND u.is_active AND u.deleted_at IS NULL ORDER BY lower(u.name)`,
+  );
+  return rows;
+}
+
+/**
+ * Menghapus karyawan kasir: PIN-nya tidak bisa dipakai lagi di PC kasir mana pun (PC kasir menerima
+ * perubahan ini saat sinkron, paling lama 5 menit). Baris tidak dihapus supaya riwayat penjualan dan
+ * shift tetap bernama. Kasir yang masih memegang shift harus menutup shift dulu.
+ */
+export async function deleteKasir(db: Db, id: string, ownerId: string): Promise<'ok' | 'not-found' | 'shift-open'> {
+  const { rows } = await db.query<{ shift_open: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM shifts s WHERE s.cashier_id = u.id AND s.closed_at IS NULL) AS shift_open
+     FROM users u WHERE u.id = $1 AND u.role = 'KASIR' AND u.deleted_at IS NULL`,
+    [id],
+  );
+  const kasir = rows[0];
+  if (!kasir) return 'not-found';
+  if (kasir.shift_open) return 'shift-open';
+  await db.query(`UPDATE users SET is_active = FALSE, deleted_at = now() WHERE id = $1`, [id]);
+  await db.query(`INSERT INTO audit_log (user_id, action, entity, entity_id) VALUES ($1, 'DELETE_KASIR', 'user', $2)`, [
+    ownerId,
+    id,
+  ]);
+  return 'ok';
+}

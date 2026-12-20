@@ -813,6 +813,32 @@ describe.skipIf(!url)('server API', () => {
     expect((await app.inject({ method: 'POST', url: `/web-api/akun-admin/${first}/hapus`, headers: owner })).statusCode).toBe(404);
   });
 
+  it('lets the owner delete a cashier everywhere, but not while the cashier holds a shift', async () => {
+    await upsertOwner(db, 'Pak Owner', 'kasir@toko.id', 'rahasia123');
+    const owner = { authorization: `Bearer ${(await app.inject({ method: 'POST', url: '/web-api/masuk', payload: { email: 'kasir@toko.id', password: 'rahasia123' } })).json().token}` };
+    const siti = randomUUID();
+    const ani = randomUUID();
+    await db.query(`INSERT INTO users (id, name, role, pin_hash) VALUES ($1, 'Siti', 'KASIR', 'h1'), ($2, 'Ani', 'KASIR', 'h2')`, [siti, ani]);
+    await db.query(`INSERT INTO shifts (cashier_id, opened_at, opening_cash) VALUES ($1, now(), 0)`, [ani]);
+
+    const listed = (await app.inject({ method: 'GET', url: '/web-api/karyawan-kasir', headers: owner })).json().kasir;
+    expect(listed.map((k: { name: string; shiftOpen: boolean }) => [k.name, k.shiftOpen])).toEqual([['Ani', true], ['Siti', false]]);
+
+    const busy = await app.inject({ method: 'POST', url: `/web-api/karyawan-kasir/${ani}/hapus`, headers: owner });
+    expect(busy.statusCode).toBe(409);
+    expect((await app.inject({ method: 'POST', url: `/web-api/karyawan-kasir/${siti}/hapus`, headers: owner })).json()).toEqual({ ok: true });
+    const after = (await app.inject({ method: 'GET', url: '/web-api/karyawan-kasir', headers: owner })).json().kasir;
+    expect(after.map((k: { name: string }) => k.name)).toEqual(['Ani']);
+    expect((await app.inject({ method: 'POST', url: `/web-api/karyawan-kasir/${siti}/hapus`, headers: owner })).statusCode).toBe(404);
+
+    // PC kasir menerima bahwa PIN Siti tidak berlaku lagi; kiriman lama tidak menghidupkannya.
+    const users = (await app.inject({ method: 'GET', url: '/api/kasir/pengguna', headers: auth })).json().users;
+    expect(users.find((u: { id: string }) => u.id === siti).isActive).toBe(false);
+    await app.inject({ method: 'POST', url: '/api/kasir/sync', headers: auth,
+      payload: { users: [{ id: siti, name: 'Siti', role: 'KASIR', isActive: true, createdAt: '2026-12-10T01:00:00.000Z' }] } });
+    expect((await db.query(`SELECT is_active FROM users WHERE id = $1`, [siti])).rows[0].is_active).toBe(false);
+  });
+
   it('deletes trial data but keeps products, prices, accounts and paired PCs', async () => {
     await upsertOwner(db, 'Pak Owner', 'reset@toko.id', 'rahasia123');
     const ok = await app.inject({ method: 'POST', url: '/web-api/masuk', payload: { email: 'reset@toko.id', password: 'rahasia123' } });

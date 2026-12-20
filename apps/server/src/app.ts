@@ -4,7 +4,16 @@ import { fileURLToPath } from 'node:url';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { AccountError, adminAccountBody, deleteAdmin, listAdmins, revokeAdminWebLogin, saveAdminWebLogin } from './accounts';
+import {
+  AccountError,
+  adminAccountBody,
+  deleteAdmin,
+  deleteKasir,
+  listAdmins,
+  listKasir,
+  revokeAdminWebLogin,
+  saveAdminWebLogin,
+} from './accounts';
 import { approvalMessage, decideApprovals, decideBody, listApprovals, listApprovalsQuery, pendingCount } from './approvals';
 import { LoginGuard, login, logout, sessionUser, type WebUser } from './auth';
 import { catalogVersion, loadCatalog } from './catalog';
@@ -367,6 +376,24 @@ export function buildApp(db: Db, options: AppOptions = {}): FastifyInstance {
       return reply.code(409).send({
         error: 'Ini satu-satunya admin di aplikasi kasir. Tambahkan admin lain di aplikasi kasir dulu, baru hapus yang ini.',
       });
+    }
+    return { ok: true };
+  });
+
+  // ---- Karyawan kasir (hanya pemilik) ----
+
+  app.get('/web-api/karyawan-kasir', async (request, reply) => {
+    if (!ownerOnly(request, reply)) return reply;
+    return { kasir: await listKasir(db) };
+  });
+
+  app.post('/web-api/karyawan-kasir/:id/hapus', async (request, reply) => {
+    if (!ownerOnly(request, reply)) return reply;
+    const { id } = request.params as { id: string };
+    const result = z.uuid().safeParse(id).success ? await deleteKasir(db, id, request.webUser!.id) : 'not-found';
+    if (result === 'not-found') return reply.code(404).send({ error: 'Kasir tidak ditemukan.' });
+    if (result === 'shift-open') {
+      return reply.code(409).send({ error: 'Kasir ini masih memegang shift. Tutup shift-nya dulu di PC kasir, baru hapus.' });
     }
     return { ok: true };
   });
