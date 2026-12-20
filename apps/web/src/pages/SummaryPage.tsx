@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api, type Period, type Summary } from '../api';
 import { BarChart } from '../BarChart';
 import { clock, formatRupiah, longDay, METHOD_LABEL, minutesBetween } from '../format';
+import { useCountUp } from '../useCountUp';
 import { useData } from '../useData';
 
 const PERIODS: { id: Period; label: string }[] = [
@@ -58,12 +59,12 @@ export function SummaryPage({ onExpired }: { onExpired: () => void }) {
         </p>
       )}
       {!data ? (
-        <p className="muted">{loading ? 'Memuat...' : ''}</p>
+        loading ? <SummarySkeleton /> : null
       ) : (
         <div className={`grid ${loading ? 'refreshing' : ''}`}>
           <section className="hero span-2">
             <span className="hero-label">{PERIOD_TITLE[data.period]}</span>
-            <span className="hero-value">{formatRupiah(data.total)}</span>
+            <HeroValue value={data.total} />
             {data.compare && (
               <span className="hero-note">
                 {data.compare.label}: {formatRupiah(data.compare.total)}
@@ -176,6 +177,30 @@ export function DrawerNote({ row }: { row: Summary['cashiers'][number] }) {
     <div className="small bad">
       Laci {diff < 0 ? 'kurang' : 'lebih'} {formatRupiah(Math.abs(diff))}
       {row.reason ? `: ${row.reason}` : ''}
+    </div>
+  );
+}
+
+function HeroValue({ value }: { value: number }) {
+  const shown = useCountUp(value);
+  return (
+    <span className="hero-value" aria-label={formatRupiah(value)}>
+      {formatRupiah(shown)}
+    </span>
+  );
+}
+
+/** Kerangka abu-abu berkilau selama data pertama dimuat, supaya layar tidak kosong. */
+function SummarySkeleton() {
+  return (
+    <div className="grid" aria-label="Memuat..." role="status">
+      <div className="skeleton span-2" style={{ height: 112 }} />
+      <div className="pair span-2">
+        <div className="skeleton" style={{ height: 104 }} />
+        <div className="skeleton" style={{ height: 104 }} />
+      </div>
+      <div className="skeleton" style={{ height: 220 }} />
+      <div className="skeleton" style={{ height: 160 }} />
     </div>
   );
 }
