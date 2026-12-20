@@ -7,9 +7,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
 
-use crate::printer::PrinterConfig;
+use crate::devices::DeviceSettings;
 
-const MIGRATIONS: &[&str] = &[r#"
+const MIGRATIONS: &[&str] = &[
+    r#"
     CREATE TABLE products (
         id TEXT PRIMARY KEY,
         data TEXT NOT NULL,
@@ -29,7 +30,8 @@ const MIGRATIONS: &[&str] = &[r#"
     );
     CREATE INDEX sales_unsynced ON sales (synced_at) WHERE synced_at IS NULL;
     CREATE INDEX sales_day ON sales (local_day);
-"#, r#"
+"#,
+    r#"
     -- Akun di PC kasir. PIN disimpan sebagai hash Argon2, tidak pernah polos.
     CREATE TABLE users (
         id TEXT PRIMARY KEY,
@@ -76,30 +78,38 @@ const MIGRATIONS: &[&str] = &[r#"
     ALTER TABLE sales ADD COLUMN shift_id TEXT REFERENCES shifts (id);
     -- Bagian tunai dari pembayaran (bukan uang yang diterima), untuk menghitung isi laci.
     ALTER TABLE sales ADD COLUMN cash_total INTEGER NOT NULL DEFAULT 0;
-"#, r#"
+"#,
+    r#"
     -- Hash PIN kini ikut dikirim ke server (supaya PC kasir lain bisa memakai
     -- akun yang sama). Akun yang sudah terkirim dikirim ulang sekali.
     UPDATE users SET synced_at = NULL;
-"#];
+"#,
+];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct StoreInfo {
     pub name: String,
     pub address: String,
     pub phone: String,
     pub footer: String,
     pub has_logo: bool,
+    /// Banyak huruf per baris struk; diambil dari Pengaturan Alat.
+    pub width: u8,
 }
+
+/// Nama toko di struk; tetap, tidak diubah dari aplikasi (keputusan pemilik).
+pub const STORE_NAME: &str = "Tekad Mandiri";
 
 impl Default for StoreInfo {
     fn default() -> Self {
         Self {
-            name: "Toko Tekad Mandiri".into(),
+            name: STORE_NAME.into(),
             address: String::new(),
             phone: String::new(),
             footer: "Terima kasih, selamat belanja kembali".into(),
             has_logo: false,
+            width: crate::escpos::DEFAULT_WIDTH as u8,
         }
     }
 }
@@ -125,7 +135,10 @@ impl Db {
         let version: usize = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
         for (i, sql) in MIGRATIONS.iter().enumerate().skip(version) {
             // Satu migrasi = satu transaksi: jalan seluruhnya atau tidak sama sekali.
-            conn.execute_batch(&format!("BEGIN;\n{sql}\nPRAGMA user_version = {};\nCOMMIT;", i + 1))?;
+            conn.execute_batch(&format!(
+                "BEGIN;\n{sql}\nPRAGMA user_version = {};\nCOMMIT;",
+                i + 1
+            ))?;
         }
         Ok(Self { conn })
     }
@@ -140,23 +153,40 @@ impl Db {
     }
 
     /// Mengganti salinan produk dengan data terbaru dari server (atau data contoh).
-    pub fn replace_catalog(&mut self, products: &[Value], updated_at: &str) -> rusqlite::Result<()> {
+    pub fn replace_catalog(
+        &mut self,
+        products: &[Value],
+        updated_at: &str,
+    ) -> rusqlite::Result<()> {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM products", [])?;
         {
-            let mut stmt = tx.prepare("INSERT INTO products (id, data, updated_at) VALUES (?1, ?2, ?3)")?;
+            let mut stmt =
+                tx.prepare("INSERT INTO products (id, data, updated_at) VALUES (?1, ?2, ?3)")?;
             for product in products {
-                let id = product.get("id").and_then(Value::as_str).unwrap_or_default();
+                let id = product
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
                 stmt.execute(params![id, product.to_string(), updated_at])?;
             }
         }
         tx.commit()
     }
 
-    pub(crate) fn setting<T: for<'de> Deserialize<'de> + Default>(&self, key: &str) -> rusqlite::Result<T> {
-        let raw: Option<String> =
-            self.conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| row.get(0)).optional()?;
-        Ok(raw.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
+    pub(crate) fn setting<T: for<'de> Deserialize<'de> + Default>(
+        &self,
+        key: &str,
+    ) -> rusqlite::Result<T> {
+        let raw: Option<String> = self
+            .conn
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        Ok(raw
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default())
     }
 
     pub fn set_setting<T: Serialize>(&self, key: &str, value: &T) -> rusqlite::Result<()> {
@@ -169,11 +199,14 @@ impl Db {
     }
 
     pub fn store(&self) -> rusqlite::Result<StoreInfo> {
-        self.setting("store")
+        let mut store: StoreInfo = self.setting("store")?;
+        store.name = STORE_NAME.into();
+        store.width = self.devices()?.columns;
+        Ok(store)
     }
 
-    pub fn printer(&self) -> rusqlite::Result<PrinterConfig> {
-        self.setting("printer")
+    pub fn devices(&self) -> rusqlite::Result<DeviceSettings> {
+        self.setting("devices")
     }
 
     /// Nomor PC kasir ini (dari server saat dipasang lewat kode). PC pertama = 1.
@@ -186,13 +219,23 @@ impl Db {
     /// nomor struk tidak pernah sama dengan PC lain.
     /// Idempoten: id yang sama mengembalikan nomor struk yang sudah ada.
     pub fn save_sale(&mut self, sale: &Value, local_day: &str) -> Result<String, String> {
-        let id = sale.get("id").and_then(Value::as_str).ok_or("Transaksi tanpa id.")?;
-        let created_at = sale.get("createdAt").and_then(Value::as_str).ok_or("Transaksi tanpa waktu.")?;
+        let id = sale
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or("Transaksi tanpa id.")?;
+        let created_at = sale
+            .get("createdAt")
+            .and_then(Value::as_str)
+            .ok_or("Transaksi tanpa waktu.")?;
         let pc = self.pc_number().map_err(|e| e.to_string())?;
         let tx = self.conn.transaction().map_err(|e| e.to_string())?;
 
         let existing: Option<String> = tx
-            .query_row("SELECT receipt_number FROM sales WHERE id = ?1", [id], |row| row.get(0))
+            .query_row(
+                "SELECT receipt_number FROM sales WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
             .optional()
             .map_err(|e| e.to_string())?;
         if let Some(number) = existing {
@@ -200,14 +243,24 @@ impl Db {
         }
 
         let count: i64 = tx
-            .query_row("SELECT COUNT(*) FROM sales WHERE local_day = ?1", [local_day], |row| row.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM sales WHERE local_day = ?1",
+                [local_day],
+                |row| row.get(0),
+            )
             .map_err(|e| e.to_string())?;
-        let prefix = if pc > 1 { format!("TM{pc}") } else { "TM".to_string() };
+        let prefix = if pc > 1 {
+            format!("TM{pc}")
+        } else {
+            "TM".to_string()
+        };
         let number = format!("{prefix}-{local_day}-{:04}", count + 1);
         let shift_id = sale.get("shiftId").and_then(Value::as_str);
         if let Some(shift_id) = shift_id {
             let open: Option<String> = tx
-                .query_row("SELECT id FROM shifts WHERE closed_at IS NULL", [], |row| row.get(0))
+                .query_row("SELECT id FROM shifts WHERE closed_at IS NULL", [], |row| {
+                    row.get(0)
+                })
                 .optional()
                 .map_err(|e| e.to_string())?;
             if open.as_deref() != Some(shift_id) {
@@ -237,7 +290,11 @@ impl Db {
 
     #[cfg(test)]
     pub fn pending_sales(&self) -> rusqlite::Result<i64> {
-        self.conn.query_row("SELECT COUNT(*) FROM sales WHERE synced_at IS NULL", [], |row| row.get(0))
+        self.conn.query_row(
+            "SELECT COUNT(*) FROM sales WHERE synced_at IS NULL",
+            [],
+            |row| row.get(0),
+        )
     }
 }
 
@@ -253,32 +310,50 @@ mod tests {
     #[test]
     fn numbers_receipts_per_day_and_is_idempotent() {
         let mut db = Db::in_memory().unwrap();
-        assert_eq!(db.save_sale(&sale("a"), "20261210").unwrap(), "TM-20261210-0001");
-        assert_eq!(db.save_sale(&sale("b"), "20261210").unwrap(), "TM-20261210-0002");
-        assert_eq!(db.save_sale(&sale("a"), "20261210").unwrap(), "TM-20261210-0001");
-        assert_eq!(db.save_sale(&sale("c"), "20261211").unwrap(), "TM-20261211-0001");
+        assert_eq!(
+            db.save_sale(&sale("a"), "20261210").unwrap(),
+            "TM-20261210-0001"
+        );
+        assert_eq!(
+            db.save_sale(&sale("b"), "20261210").unwrap(),
+            "TM-20261210-0002"
+        );
+        assert_eq!(
+            db.save_sale(&sale("a"), "20261210").unwrap(),
+            "TM-20261210-0001"
+        );
+        assert_eq!(
+            db.save_sale(&sale("c"), "20261211").unwrap(),
+            "TM-20261211-0001"
+        );
         assert_eq!(db.pending_sales().unwrap(), 3);
 
         // PC kasir kedua: awalan TM2 supaya tidak bentrok dengan PC pertama.
         db.set_setting("pc_number", &2).unwrap();
-        assert_eq!(db.save_sale(&sale("d"), "20261212").unwrap(), "TM2-20261212-0001");
+        assert_eq!(
+            db.save_sale(&sale("d"), "20261212").unwrap(),
+            "TM2-20261212-0001"
+        );
     }
 
     #[test]
     fn stores_catalog_and_settings() {
         let mut db = Db::in_memory().unwrap();
-        db.replace_catalog(&[json!({"id": "p1", "name": "Aqua"})], "2026-12-10").unwrap();
+        db.replace_catalog(&[json!({"id": "p1", "name": "Aqua"})], "2026-12-10")
+            .unwrap();
         assert_eq!(db.load_catalog().unwrap()[0]["name"], "Aqua");
         assert_eq!(db.store().unwrap(), StoreInfo::default());
-        db.set_setting("printer", &PrinterConfig::Port { path: "COM3".into() }).unwrap();
-        assert_eq!(db.printer().unwrap(), PrinterConfig::Port { path: "COM3".into() });
+        assert_eq!(db.store().unwrap().name, "Tekad Mandiri");
     }
 
     #[test]
     fn survives_reopen() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("kasir.db");
-        Db::open(&path).unwrap().save_sale(&sale("a"), "20261210").unwrap();
+        Db::open(&path)
+            .unwrap()
+            .save_sale(&sale("a"), "20261210")
+            .unwrap();
         assert_eq!(Db::open(&path).unwrap().pending_sales().unwrap(), 1);
     }
 }

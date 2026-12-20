@@ -3,6 +3,7 @@ import type { Product, ReceiptLine, ReceiptStore } from '@tm/core';
 import { demoProducts } from './demo';
 import type {
   ClosedShift,
+  DeviceSettings,
   KasirBackend,
   SaleRecord,
   SavedSale,
@@ -35,7 +36,13 @@ export function createTauriBackend(): KasirBackend {
     getStore: () => invoke<ReceiptStore>('get_store'),
     saveSale: (sale: SaleRecord) => invoke<SavedSale>('save_sale', { sale }),
     printReceipt: (lines: ReceiptLine[], openDrawer: boolean) =>
-      invoke<void>('print_receipt', { lines, openDrawer }),
+      invoke<string | null>('print_receipt', { lines, openDrawer }),
+    deviceSettings: () => invoke<{ devices: DeviceSettings; store: ReceiptStore }>('device_settings'),
+    saveDeviceSettings: (input) => invoke<ReceiptStore>('save_device_settings', { ...input }),
+    listPrinters: () => invoke<string[]>('list_printers'),
+    listPorts: () => invoke<string[]>('list_ports'),
+    testPrint: (devices) => invoke<void>('test_print', { devices }),
+    testDrawer: (devices) => invoke<void>('test_drawer', { devices }),
     pendingSales: () => invoke<number>('pending_sales'),
     staffStatus: () => invoke<StaffStatus>('staff_status'),
     createFirstAdmin: (name, pin) => invoke<StaffUser>('create_first_admin', { name, pin }),

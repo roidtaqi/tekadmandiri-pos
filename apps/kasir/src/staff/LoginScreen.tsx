@@ -1,7 +1,8 @@
-import { checkOpening, formatRupiah, parseRupiah } from '@tm/core';
+import { checkOpening, formatRupiah, parseRupiah, type ReceiptStore } from '@tm/core';
 import { useRef, useState } from 'react';
 import type { KasirBackend, Shift, StaffStatus, StaffUser } from '../backend';
 import { AddUserDialog } from './AddUserDialog';
+import { DeviceSettingsDialog } from './DeviceSettingsDialog';
 import { ServerSettingsDialog } from './ServerSettingsDialog';
 import { ErrorText, MoneyInput, PinInput, errorMessage } from './fields';
 
@@ -15,6 +16,8 @@ interface LoginScreenProps {
   onStatusChange: () => void;
   /** Dipanggil setelah admin mengubah alamat server. */
   onServerChange?: () => void;
+  /** Dipanggil setelah admin mengubah Pengaturan Alat (lebar dan isi struk ikut berubah). */
+  onStoreChange?: (store: ReceiptStore) => void;
 }
 
 /**
@@ -30,6 +33,7 @@ export function LoginScreen({
   onReady,
   onStatusChange,
   onServerChange,
+  onStoreChange,
 }: LoginScreenProps) {
   const open = status.currentShift;
   const choices = open ? status.users.filter((u) => u.id === open.cashierId) : status.users;
@@ -44,6 +48,7 @@ export function LoginScreen({
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
   const [serverOpen, setServerOpen] = useState(false);
+  const [devicesOpen, setDevicesOpen] = useState(false);
   const pinRef = useRef<HTMLInputElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
 
@@ -122,6 +127,11 @@ export function LoginScreen({
         </div>
         <div className="staff-actions">
           {/* Hanya untuk admin: muncul setelah nama admin dipilih, supaya kasir tidak bingung. */}
+          {chosen?.role === 'ADMIN' && !open && (
+            <button type="button" className="btn btn-topbar" onClick={() => setDevicesOpen(true)}>
+              Pengaturan Alat
+            </button>
+          )}
           {chosen?.role === 'ADMIN' && !open && (
             <button type="button" className="btn btn-topbar" onClick={() => setServerOpen(true)}>
               Pengaturan Server
@@ -241,6 +251,17 @@ export function LoginScreen({
           onSaved={() => {
             setServerOpen(false);
             onServerChange?.();
+          }}
+        />
+      )}
+      {devicesOpen && (
+        <DeviceSettingsDialog
+          backend={backend}
+          users={status.users}
+          onClose={() => setDevicesOpen(false)}
+          onSaved={(store) => {
+            setDevicesOpen(false);
+            onStoreChange?.(store);
           }}
         />
       )}

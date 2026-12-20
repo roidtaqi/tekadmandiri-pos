@@ -2,7 +2,7 @@ import { formatNumber } from './money';
 import type { PaymentPart } from './payment';
 import type { PaymentMethod, Rupiah } from './types';
 
-/** Printer 58 mm dengan font A ESC/POS: 32 karakter per baris. */
+/** Lebar bawaan: printer 58 mm dengan font A ESC/POS, 32 karakter per baris. */
 export const RECEIPT_WIDTH = 32;
 
 export type ReceiptAlign = 'left' | 'center' | 'right';
@@ -23,6 +23,8 @@ export interface ReceiptStore {
   phone: string;
   footer: string;
   hasLogo: boolean;
+  /** Huruf per baris, diatur admin di Pengaturan Alat (misalnya 33 untuk Epson TM-U220). */
+  width?: number;
 }
 
 export interface ReceiptItem {
@@ -110,37 +112,41 @@ export function buildReceipt(data: ReceiptData): ReceiptLine[] {
   const text = (value: string, extra: Partial<Omit<Extract<ReceiptLine, { kind: 'text' }>, 'kind'>> = {}) =>
     lines.push({ kind: 'text', text: value, ...extra });
 
+  const width = data.store.width ?? RECEIPT_WIDTH;
+  const wrapW = (value: string) => wrap(value, width);
+  const lr = (left: string, right: string) => leftRight(left, right, width);
+
   if (data.store.hasLogo) lines.push({ kind: 'logo' });
-  for (const line of wrap(data.store.name)) text(line, { align: 'center', bold: true });
-  for (const line of wrap(data.store.address)) text(line, { align: 'center' });
+  for (const line of wrapW(data.store.name)) text(line, { align: 'center', bold: true });
+  for (const line of wrapW(data.store.address)) text(line, { align: 'center' });
   if (data.store.phone.trim()) text(`HP ${data.store.phone.trim()}`, { align: 'center' });
   if (data.reprint) text('*** CETAK ULANG ***', { align: 'center', bold: true });
   lines.push({ kind: 'divider' });
 
-  text(leftRight('No', data.receiptNumber));
-  text(leftRight('Tgl', formatReceiptDate(data.createdAt)));
-  text(leftRight('Kasir', data.cashierName));
+  text(lr('No', data.receiptNumber));
+  text(lr('Tgl', formatReceiptDate(data.createdAt)));
+  text(lr('Kasir', data.cashierName));
   lines.push({ kind: 'divider' });
 
   for (const item of data.items) {
-    for (const nameLine of wrap(item.name)) text(nameLine);
+    for (const nameLine of wrapW(item.name)) text(nameLine);
     const qtyText = `  ${item.qty} ${item.unitName} x ${formatNumber(item.unitPrice)}${item.isWholesale ? ' G' : ''}`;
-    text(leftRight(qtyText, formatNumber(item.subtotal)));
+    text(lr(qtyText, formatNumber(item.subtotal)));
   }
   lines.push({ kind: 'divider' });
 
-  text(leftRight('TOTAL', formatNumber(data.total)), { bold: true });
+  text(lr('TOTAL', formatNumber(data.total)), { bold: true });
   for (const part of data.payments) {
     const amount = part.method === 'CASH' ? data.cashReceived : part.amount;
-    text(leftRight(METHOD_LABEL[part.method], formatNumber(amount)));
+    text(lr(METHOD_LABEL[part.method], formatNumber(amount)));
   }
-  if (data.change > 0) text(leftRight('Kembali', formatNumber(data.change)), { bold: true });
+  if (data.change > 0) text(lr('Kembali', formatNumber(data.change)), { bold: true });
   const itemCount = data.items.reduce((sum, item) => sum + item.qty, 0);
   text(`${itemCount} barang`);
   if (data.items.some((item) => item.isWholesale)) text('G = harga grosir');
   lines.push({ kind: 'divider' });
 
-  for (const line of wrap(data.store.footer)) text(line, { align: 'center' });
+  for (const line of wrapW(data.store.footer)) text(line, { align: 'center' });
   lines.push({ kind: 'feed', lines: 3 });
   return lines;
 }

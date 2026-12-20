@@ -1192,3 +1192,49 @@ kbd {
   margin: 12px 0 0;
   font-size: 22px;
 }
+
+/* Pengaturan Alat (admin): empat bagian dalam dua kolom. */
+.device-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 28px;
+}
+
+.device-form > :not(.device-section) {
+  grid-column: 1 / -1;
+}
+
+.device-section h3 {
+  margin: 8px 0 10px;
+  font-size: 22px;
+}
+
+.device-section .field-label {
+  margin: 12px 0 10px;
+}
+
+.device-row {
+  display: flex;
+  gap: 10px;
+}
+
+.device-row .btn {
+  flex-shrink: 0;
+}
+
+.btn-full {
+  width: 100%;
+  margin-top: 10px;
+}
+
+.device-notice {
+  margin: 10px 0 0;
+}
+
+.modal:has(.device-form) {
+  width: min(1040px, 96vw);
+}
+
+.device-form select.input-big {
+  font-size: 20px;
+}
