@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, SessionExpired } from '../api';
 import { stampLabel } from '../format';
+import { useBackCloses } from '../useBackCloses';
 
 interface AdminAccount {
   id: string;
@@ -22,6 +23,7 @@ type View = null | 'baru' | string;
 export function AdminPage({ onExpired }: { onExpired: () => void }) {
   const [admins, setAdmins] = useState<AdminAccount[] | null>(null);
   const [view, setView] = useState<View>(null);
+  useBackCloses(view !== null, () => setView(null));
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
 
@@ -117,6 +119,8 @@ function AdminDetail({
 }) {
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  useBackCloses(editing, () => setEditing(false));
+  useBackCloses(confirmDelete, () => setConfirmDelete(false));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

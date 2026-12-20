@@ -5,6 +5,7 @@ import { formatRupiah } from '../format';
 import { downloadProducts, readSheet } from '../importFile';
 import { useData } from '../useData';
 import { ProductForm } from './ProductForm';
+import { useBackCloses } from '../useBackCloses';
 
 interface ProductRow {
   id: string;
@@ -61,6 +62,10 @@ export function ProductsPage({ onExpired, role }: { onExpired: () => void; role:
   const [editing, setEditing] = useState<string | null>(null);
   const [saved, setSaved] = useState<Record<string, ProductRow>>({});
   const [downloading, setDownloading] = useState(false);
+  // Tombol kembali HP menutup isian yang terbuka, tidak keluar dari menu Barang.
+  useBackCloses(editing !== null, () => setEditing(null));
+  useBackCloses(form !== null, () => setForm(null));
+  useBackCloses(importing, () => setImporting(false));
   // Cari setelah berhenti mengetik sebentar, bukan tiap huruf.
   useEffect(() => {
     const timer = window.setTimeout(() => {

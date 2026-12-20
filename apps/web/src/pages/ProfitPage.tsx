@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { api, SessionExpired } from '../api';
 import type { InvoiceProduct, PricingSetup } from './InvoiceForm';
 import { ProductPicker } from './StockPage';
+import { useBackCloses } from '../useBackCloses';
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const percentText = (value: number) => `${value.toLocaleString('id-ID', { maximumFractionDigits: 2 })}%`;
@@ -190,6 +191,7 @@ function RuleSection({
   picker: (onPick: (ref: string, label: string) => void) => ReactNode;
 }) {
   const [adding, setAdding] = useState<{ ref: string; label: string } | null>(null);
+  useBackCloses(adding !== null, () => setAdding(null));
   return (
     <section className="card form-card">
       <h2>{title}</h2>
