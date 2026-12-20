@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, SessionExpired } from '../api';
 import { stampLabel } from '../format';
+import { useBackCloses } from '../useBackCloses';
 
 interface KasirAccount {
   id: string;
@@ -16,6 +17,7 @@ interface KasirAccount {
 export function KasirStaffPage({ onExpired }: { onExpired: () => void }) {
   const [kasir, setKasir] = useState<KasirAccount[] | null>(null);
   const [confirm, setConfirm] = useState<KasirAccount | null>(null);
+  useBackCloses(confirm !== null, () => setConfirm(null));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -47,7 +49,7 @@ export function KasirStaffPage({ onExpired }: { onExpired: () => void }) {
   return (
     <div className="page">
       <header className="page-head sticky">
-        <a href="#lainnya" className="back-link">
+        <a href="#lainnya" className="back-link" data-back="ya">
           ‹ Lainnya
         </a>
         <h1>Karyawan Kasir</h1>

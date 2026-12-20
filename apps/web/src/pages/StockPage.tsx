@@ -4,6 +4,7 @@ import { api, SessionExpired } from '../api';
 import { clock, formatRupiah, shortDay } from '../format';
 import { useData } from '../useData';
 import { InvoiceForm } from './InvoiceForm';
+import { useBackCloses } from '../useBackCloses';
 
 type Section = 'beli' | 'datang' | 'harga' | 'hitung';
 
@@ -128,6 +129,7 @@ function BuyList({
   onExpired: () => void;
 }) {
   const [open, setOpen] = useState<string | null>(null);
+  useBackCloses(open !== null, () => setOpen(null));
   const [copied, setCopied] = useState(false);
   const uncounted = data?.filter((item) => !item.countedAt).length ?? 0;
 

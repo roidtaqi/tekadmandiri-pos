@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, getToken, setToken, type WebUser } from './api';
+import { startNav } from './nav';
 import { AdminPage } from './pages/AdminPage';
 import { KasirStaffPage } from './pages/KasirStaffPage';
 import { ApprovalsPage } from './pages/ApprovalsPage';
@@ -28,10 +29,43 @@ const TABS: { id: Tab; label: string; short?: string; icon: string }[] = [
   { id: 'lainnya', label: 'Lainnya', icon: 'M5 12h.5M12 12h.5M19 12h.5' },
 ];
 
-function tabFromHash(): Page {
-  const id = location.hash.slice(1);
+function pageFromHash(id: string): Page {
   if (id === 'admin' || id === 'kasir' || id === 'untung') return id;
   return TABS.some((t) => t.id === id) ? (id as Tab) : 'ringkasan';
+}
+const tabFromHash = () => pageFromHash(location.hash.slice(1));
+
+const NAV_PAGES = {
+  home: 'ringkasan',
+  fromHash: pageFromHash,
+  level: (page: string) => (page === 'ringkasan' ? 0 : page in PARENT ? 2 : 1),
+  parent: (page: string) => PARENT[page as keyof typeof PARENT] ?? 'lainnya',
+} as const;
+
+/**
+ * Semua tautan #halaman di web pemilik lewat sini supaya tombol kembali HP
+ * tidak menumpuk riwayat (lihat nav.ts). Tautan dengan data-back="ya"
+ * (tombol Kembali di halaman dalam) mundur ke halaman tempat ia dibuka.
+ */
+function useNav(setPage: (page: Page) => void) {
+  useEffect(() => {
+    const nav = startNav(NAV_PAGES, (page) => setPage(page as Page));
+    setPage(tabFromHash());
+    const onClick = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const link = (event.target as Element | null)?.closest?.('a[href^="#"]');
+      if (!(link instanceof HTMLAnchorElement)) return;
+      event.preventDefault();
+      const page = pageFromHash(link.getAttribute('href')!.slice(1));
+      if (link.dataset.back === 'ya') nav.back(page);
+      else nav.go(page);
+    };
+    document.addEventListener('click', onClick);
+    return () => {
+      document.removeEventListener('click', onClick);
+      nav.stop();
+    };
+  }, [setPage]);
 }
 
 /** Web pemilik: dirancang untuk HP dulu (menu di bawah), melebar di laptop (menu di samping). */
@@ -67,11 +101,7 @@ export function App() {
       .finally(() => setChecking(false));
   }, []);
 
-  useEffect(() => {
-    const onHash = () => setTab(tabFromHash());
-    window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
-  }, []);
+  useNav(setTab);
 
   const signOut = () => {
     void api('keluar', { method: 'POST' }).catch(() => undefined);
