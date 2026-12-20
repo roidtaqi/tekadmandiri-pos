@@ -89,6 +89,7 @@ export function App({ backend: injected }: { backend?: KasirBackend }) {
         onReady={setShift}
         onStatusChange={refreshStatus}
         onServerChange={sync.restart}
+        onStoreChange={(store) => setLoaded((prev) => (prev ? { ...prev, store } : prev))}
       />
     );
   } else {

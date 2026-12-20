@@ -1,5 +1,6 @@
 mod commands;
 mod db;
+mod devices;
 mod escpos;
 mod printer;
 mod staff;
@@ -41,6 +42,12 @@ pub fn run() {
             commands::apply_pairing,
             commands::merge_users,
             commands::apply_data_reset,
+            commands::device_settings,
+            commands::save_device_settings,
+            commands::list_printers,
+            commands::list_ports,
+            commands::test_print,
+            commands::test_drawer,
         ])
         .run(tauri::generate_context!())
         .expect("aplikasi kasir gagal dijalankan");

@@ -1,6 +1,6 @@
 import type { Product, ReceiptLine, ReceiptStore } from '@tm/core';
 import { createDemoStaff } from './demoStaff';
-import type { KasirBackend, SaleRecord, SavedSale, SyncSettings } from './types';
+import type { DeviceSettings, KasirBackend, SaleRecord, SavedSale, SyncSettings } from './types';
 
 function product(
   id: string,
@@ -68,12 +68,16 @@ export const demoProducts: Product[] = [
 ];
 
 export const demoStore: ReceiptStore = {
-  name: 'Toko Tekad Mandiri',
-  address: 'Alamat toko diatur di Pengaturan Struk',
+  name: 'Tekad Mandiri',
+  address: 'Alamat toko diatur admin di Pengaturan Alat',
   phone: '08xx-xxxx-xxxx',
   footer: 'Terima kasih, selamat belanja kembali',
   hasLogo: false,
+  width: 32,
 };
+
+/** Nama printer contoh di mode demo, mirip yang tampil di Windows. */
+export const demoPrinters = ['EPSON TM-U220 Receipt', 'Microsoft Print to PDF'];
 
 export function createDemoBackend(
   initialProducts: Product[] = demoProducts,
@@ -81,6 +85,7 @@ export function createDemoBackend(
 ): KasirBackend & {
   sales: SaleRecord[];
   printed: { lines: ReceiptLine[]; openDrawer: boolean }[];
+  tests: { kind: 'print' | 'drawer'; devices: DeviceSettings }[];
 } {
   let products = initialProducts;
   const sales: SaleRecord[] = [];
@@ -88,14 +93,18 @@ export function createDemoBackend(
   let settings: SyncSettings = { serverUrl: '', deviceKey: '' };
   let resetDone = '';
   const printed: { lines: ReceiptLine[]; openDrawer: boolean }[] = [];
+  const tests: { kind: 'print' | 'drawer'; devices: DeviceSettings }[] = [];
+  let devices: DeviceSettings = { printer: { kind: 'none' }, columns: 32, drawer: { kind: 'printer' } };
+  let store: ReceiptStore = { ...demoStore };
   const staff = createDemoStaff(sales, options);
   return {
     kind: 'demo',
     usesSampleData: () => true,
     sales,
     printed,
+    tests,
     loadCatalog: async () => products,
-    getStore: async () => demoStore,
+    getStore: async () => store,
     async saveSale(sale): Promise<SavedSale> {
       sales.push(sale);
       const day = sale.createdAt.slice(0, 10).replaceAll('-', '');
@@ -103,6 +112,24 @@ export function createDemoBackend(
     },
     async printReceipt(lines, openDrawer) {
       printed.push({ lines, openDrawer });
+      return null;
+    },
+    deviceSettings: async () => ({ devices, store }),
+    async saveDeviceSettings({ adminId, adminPin, devices: next, receipt }) {
+      const admin = await staff.verifyPin(adminId, adminPin);
+      if (admin.role !== 'ADMIN') throw new Error('Butuh PIN admin.');
+      if (next.columns < 24 || next.columns > 48) throw new Error('Lebar struk harus antara 24 dan 48 huruf.');
+      devices = next;
+      store = { ...store, ...receipt, width: next.columns };
+      return store;
+    },
+    listPrinters: async () => demoPrinters,
+    listPorts: async () => ['COM1', 'COM3'],
+    async testPrint(next) {
+      tests.push({ kind: 'print', devices: next });
+    },
+    async testDrawer(next) {
+      tests.push({ kind: 'drawer', devices: next });
     },
     pendingSales: async () => sales.filter((sale) => !synced.has(sale.id)).length,
     syncSettings: async () => settings,

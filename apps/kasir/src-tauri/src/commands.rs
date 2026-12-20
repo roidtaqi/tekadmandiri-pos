@@ -5,7 +5,8 @@ use std::sync::Mutex;
 use tauri::State;
 
 use crate::db::{Db, StoreInfo};
-use crate::escpos::{self, ReceiptLine};
+use crate::devices::{DeviceSettings, ReceiptText};
+use crate::escpos::ReceiptLine;
 use crate::printer;
 
 pub struct AppState {
@@ -30,12 +31,16 @@ pub fn load_catalog(state: State<'_, AppState>) -> Result<Vec<Value>, String> {
 /// Mengisi data barang contoh, hanya bila belum ada barang sama sekali.
 /// Dipakai untuk mencoba aplikasi sebelum tersambung ke server.
 #[tauri::command]
-pub fn seed_sample_catalog(state: State<'_, AppState>, products: Vec<Value>) -> Result<bool, String> {
+pub fn seed_sample_catalog(
+    state: State<'_, AppState>,
+    products: Vec<Value>,
+) -> Result<bool, String> {
     let mut db = state.db.lock().map_err(err)?;
     if !db.load_catalog().map_err(err)?.is_empty() {
         return Ok(false);
     }
-    db.replace_catalog(&products, &chrono::Local::now().to_rfc3339()).map_err(err)?;
+    db.replace_catalog(&products, &chrono::Local::now().to_rfc3339())
+        .map_err(err)?;
     Ok(true)
 }
 
@@ -52,9 +57,68 @@ pub fn save_sale(state: State<'_, AppState>, sale: Value) -> Result<SavedSale, S
 }
 
 #[tauri::command]
-pub fn print_receipt(state: State<'_, AppState>, lines: Vec<ReceiptLine>, open_drawer: bool) -> Result<(), String> {
-    let config = state.db.lock().map_err(err)?.printer().map_err(err)?;
-    printer::send(&config, &escpos::encode(&lines, open_drawer))
+/// Hasil `Some(pesan)`: struk tercetak, tetapi laci gagal dibuka.
+pub fn print_receipt(
+    state: State<'_, AppState>,
+    lines: Vec<ReceiptLine>,
+    open_drawer: bool,
+) -> Result<Option<String>, String> {
+    let devices = state.db.lock().map_err(err)?.devices().map_err(err)?;
+    devices.print(&lines, open_drawer)
+}
+
+// ---- Pengaturan Alat (devices.rs) ----
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceSettingsView {
+    devices: DeviceSettings,
+    store: StoreInfo,
+}
+
+#[tauri::command]
+pub fn device_settings(state: State<'_, AppState>) -> Result<DeviceSettingsView, String> {
+    let db = state.db.lock().map_err(err)?;
+    Ok(DeviceSettingsView {
+        devices: db.devices().map_err(err)?,
+        store: db.store().map_err(err)?,
+    })
+}
+
+#[tauri::command]
+pub fn save_device_settings(
+    state: State<'_, AppState>,
+    admin_id: String,
+    admin_pin: String,
+    devices: DeviceSettings,
+    receipt: ReceiptText,
+) -> Result<StoreInfo, String> {
+    let db = state.db.lock().map_err(err)?;
+    db.set_device_settings(&admin_id, &admin_pin, &devices, &receipt)?;
+    db.store().map_err(err)
+}
+
+#[tauri::command]
+pub fn list_printers() -> Vec<String> {
+    printer::installed_printers()
+}
+
+#[tauri::command]
+pub fn list_ports() -> Vec<String> {
+    printer::available_ports()
+}
+
+/// Tes memakai pilihan yang sedang diisi (belum disimpan), supaya admin bisa mencoba dulu.
+#[tauri::command]
+pub fn test_print(devices: DeviceSettings) -> Result<(), String> {
+    devices.validate()?;
+    devices.print_test_page()
+}
+
+#[tauri::command]
+pub fn test_drawer(devices: DeviceSettings) -> Result<(), String> {
+    devices.validate()?;
+    devices.open_drawer()
 }
 
 #[tauri::command]
@@ -88,8 +152,16 @@ pub fn staff_status(state: State<'_, AppState>) -> Result<StaffStatus, String> {
 }
 
 #[tauri::command]
-pub fn create_first_admin(state: State<'_, AppState>, name: String, pin: String) -> Result<User, String> {
-    state.db.lock().map_err(err)?.create_first_admin(&name, &pin)
+pub fn create_first_admin(
+    state: State<'_, AppState>,
+    name: String,
+    pin: String,
+) -> Result<User, String> {
+    state
+        .db
+        .lock()
+        .map_err(err)?
+        .create_first_admin(&name, &pin)
 }
 
 #[tauri::command]
@@ -101,11 +173,19 @@ pub fn add_user(
     pin: String,
     role: Role,
 ) -> Result<User, String> {
-    state.db.lock().map_err(err)?.add_user(&admin_id, &admin_pin, &name, &pin, role)
+    state
+        .db
+        .lock()
+        .map_err(err)?
+        .add_user(&admin_id, &admin_pin, &name, &pin, role)
 }
 
 #[tauri::command]
-pub fn verify_pin(state: State<'_, AppState>, user_id: String, pin: String) -> Result<User, String> {
+pub fn verify_pin(
+    state: State<'_, AppState>,
+    user_id: String,
+    pin: String,
+) -> Result<User, String> {
     state.db.lock().map_err(err)?.verify_pin(&user_id, &pin)
 }
 
@@ -117,7 +197,11 @@ pub fn open_shift(
     counted: i64,
     reason: Option<String>,
 ) -> Result<Shift, String> {
-    state.db.lock().map_err(err)?.open_shift(&cashier_id, &pin, counted, reason.as_deref())
+    state
+        .db
+        .lock()
+        .map_err(err)?
+        .open_shift(&cashier_id, &pin, counted, reason.as_deref())
 }
 
 #[tauri::command]
@@ -133,7 +217,11 @@ pub fn add_cash_movement(
     amount: i64,
     reason: String,
 ) -> Result<(), String> {
-    state.db.lock().map_err(err)?.add_cash_movement(&shift_id, &direction, amount, &reason)
+    state
+        .db
+        .lock()
+        .map_err(err)?
+        .add_cash_movement(&shift_id, &direction, amount, &reason)
 }
 
 #[derive(serde::Deserialize)]
@@ -152,13 +240,21 @@ pub fn close_shift(
     reason: Option<String>,
     approver: Option<Approver>,
 ) -> Result<ClosedShift, String> {
-    let approver = approver.as_ref().map(|a| (a.user_id.as_str(), a.pin.as_str()));
-    state.db.lock().map_err(err)?.close_shift(&shift_id, &notes, left_in_drawer, reason.as_deref(), approver)
+    let approver = approver
+        .as_ref()
+        .map(|a| (a.user_id.as_str(), a.pin.as_str()));
+    state.db.lock().map_err(err)?.close_shift(
+        &shift_id,
+        &notes,
+        left_in_drawer,
+        reason.as_deref(),
+        approver,
+    )
 }
 
 // ---- Kirim ke server (sync.rs) ----
 
-use crate::sync::{DataReset, Outbox, Pairing, RemoteUser, Synced, SyncSettings};
+use crate::sync::{DataReset, Outbox, Pairing, RemoteUser, SyncSettings, Synced};
 
 #[tauri::command]
 pub fn sync_settings(state: State<'_, AppState>) -> Result<SyncSettings, String> {
@@ -173,8 +269,15 @@ pub fn set_sync_settings(
     server_url: String,
     device_key: String,
 ) -> Result<(), String> {
-    let settings = SyncSettings { server_url, device_key };
-    state.db.lock().map_err(err)?.set_sync_settings(&admin_id, &admin_pin, &settings)
+    let settings = SyncSettings {
+        server_url,
+        device_key,
+    };
+    state
+        .db
+        .lock()
+        .map_err(err)?
+        .set_sync_settings(&admin_id, &admin_pin, &settings)
 }
 
 #[tauri::command]
@@ -195,7 +298,12 @@ pub fn replace_catalog(state: State<'_, AppState>, products: Vec<Value>) -> Resu
     if products.is_empty() {
         return Ok(());
     }
-    state.db.lock().map_err(err)?.replace_catalog(&products, &chrono::Local::now().to_rfc3339()).map_err(err)
+    state
+        .db
+        .lock()
+        .map_err(err)?
+        .replace_catalog(&products, &chrono::Local::now().to_rfc3339())
+        .map_err(err)
 }
 
 /// PC baru: simpan alamat, kunci, nomor PC, dan akun dari server (kode 6 angka).

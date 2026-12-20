@@ -339,9 +339,14 @@ export function SalesScreen({
     };
     setLastReceipt({ data: receiptData, printed: false });
     try {
-      await backend.printReceipt(buildReceipt(receiptData), payment.opensDrawer);
+      const drawerProblem = await backend.printReceipt(buildReceipt(receiptData), payment.opensDrawer);
       setLastReceipt({ data: receiptData, printed: true });
-      setNotice(null);
+      if (drawerProblem) {
+        playError();
+        setNotice({ tone: 'error', text: `${drawerProblem}. Buka laci dengan kunci, lalu beri tahu admin.` });
+      } else {
+        setNotice(null);
+      }
     } catch (error) {
       playError();
       setNotice({

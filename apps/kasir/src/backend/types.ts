@@ -84,6 +84,26 @@ export interface SavedSale {
   receiptNumber: string;
 }
 
+/** Printer struk: nama printer Windows, atau port (COM3, /dev/usb/lp0). */
+export type PrinterConfig = { kind: 'none' } | { kind: 'windows'; name: string } | { kind: 'port'; path: string };
+
+/** Laci uang: lewat kabel ke printer, ke port PC sendiri, atau tidak ada. */
+export type DrawerConfig = { kind: 'printer' } | { kind: 'port'; path: string } | { kind: 'none' };
+
+/** Pengaturan Alat: printer, lebar struk (huruf per baris), dan laci. */
+export interface DeviceSettings {
+  printer: PrinterConfig;
+  columns: number;
+  drawer: DrawerConfig;
+}
+
+/** Isi struk yang boleh diubah admin. Nama toko tetap. */
+export interface ReceiptText {
+  address: string;
+  phone: string;
+  footer: string;
+}
+
 /** Alamat server dan kunci perangkat, diatur admin di Pengaturan Server. */
 export interface SyncSettings {
   serverUrl: string;
@@ -141,8 +161,26 @@ export interface KasirBackend {
   loadCatalog(): Promise<Product[]>;
   getStore(): Promise<ReceiptStore>;
   saveSale(sale: SaleRecord): Promise<SavedSale>;
-  /** Cetak struk; bila openDrawer true, laci dibuka lewat printer. */
-  printReceipt(lines: ReceiptLine[], openDrawer: boolean): Promise<void>;
+  /**
+   * Cetak struk; bila openDrawer true, laci ikut dibuka. Hasil berisi pesan
+   * bila struk tercetak tetapi laci gagal dibuka; null bila semua beres.
+   */
+  printReceipt(lines: ReceiptLine[], openDrawer: boolean): Promise<string | null>;
+
+  // Pengaturan Alat (admin).
+  deviceSettings(): Promise<{ devices: DeviceSettings; store: ReceiptStore }>;
+  /** Menyimpan alat dan isi struk; mengembalikan data toko terbaru untuk struk. */
+  saveDeviceSettings(input: {
+    adminId: string;
+    adminPin: string;
+    devices: DeviceSettings;
+    receipt: ReceiptText;
+  }): Promise<ReceiptStore>;
+  listPrinters(): Promise<string[]>;
+  listPorts(): Promise<string[]>;
+  /** Cetak halaman tes dengan pilihan yang sedang diisi (belum disimpan). */
+  testPrint(devices: DeviceSettings): Promise<void>;
+  testDrawer(devices: DeviceSettings): Promise<void>;
   /** Jumlah data (transaksi, shift, kas, akun) yang belum terkirim ke server. */
   pendingSales(): Promise<number>;
 

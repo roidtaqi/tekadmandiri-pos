@@ -175,6 +175,23 @@ describe('struk 58 mm', () => {
     expect(text).toContain('Kembali                   10.400');
     expect(text).toContain('G = harga grosir');
   });
+
+  it('follows the width set for the printer (Epson TM-U220: 33 or 40)', () => {
+    const lines = buildReceipt({
+      store: { name: 'Tekad Mandiri', address: '', phone: '', footer: 'Terima kasih', hasLogo: false, width: 40 },
+      receiptNumber: 'TM-20261220-0001',
+      cashierName: 'Siti',
+      createdAt: new Date(2026, 11, 20, 9, 5),
+      items: [{ name: 'Indomie Goreng 85g', qty: 1, unitName: 'PCS', unitPrice: 3_300, subtotal: 3_300, isWholesale: false }],
+      total: 3_300,
+      payments: [{ method: 'CASH', amount: 3_300 }],
+      cashReceived: 5_000,
+      change: 1_700,
+    });
+    const text = receiptToText(lines, 40);
+    expect(text).toContain('TOTAL' + ' '.repeat(30) + '3.300');
+    for (const row of text.split('\n')) expect(row.length).toBeLessThanOrEqual(40);
+  });
 });
 
 describe('cari barang', () => {
