@@ -5,9 +5,10 @@ import { formatRupiah } from '../format';
 import { downloadProducts, readSheet } from '../importFile';
 import { useData } from '../useData';
 import { ProductForm } from './ProductForm';
+import { QuickPrice } from './QuickPrice';
 import { useBackCloses } from '../useBackCloses';
 
-interface ProductRow {
+export interface ProductRow {
   id: string;
   code: string;
   name: string;
@@ -59,12 +60,14 @@ export function ProductsPage({ onExpired, role }: { onExpired: () => void; role:
   const [form, setForm] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [importing, setImporting] = useState(false);
+  const [quick, setQuick] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [saved, setSaved] = useState<Record<string, ProductRow>>({});
   const [downloading, setDownloading] = useState(false);
   // Tombol kembali HP menutup isian yang terbuka, tidak keluar dari menu Barang.
   useBackCloses(editing !== null, () => setEditing(null));
   useBackCloses(form !== null, () => setForm(null));
+  useBackCloses(quick, () => setQuick(false));
   useBackCloses(importing, () => setImporting(false));
   // Cari setelah berhenti mengetik sebentar, bukan tiap huruf.
   useEffect(() => {
@@ -118,6 +121,19 @@ export function ProductsPage({ onExpired, role }: { onExpired: () => void; role:
     );
   }
 
+  if (quick) {
+    return (
+      <QuickPrice
+        role={role}
+        onExpired={onExpired}
+        onClose={() => {
+          setQuick(false);
+          list.reload();
+        }}
+      />
+    );
+  }
+
   if (importing) {
     return (
       <ImportPanel
@@ -145,6 +161,9 @@ export function ProductsPage({ onExpired, role }: { onExpired: () => void; role:
             </button>
           </div>
         </div>
+        <button type="button" className="btn btn-green" onClick={() => setQuick(true)}>
+          Ubah Harga Cepat (pakai scanner)
+        </button>
         <input
           className="search"
           type="search"
