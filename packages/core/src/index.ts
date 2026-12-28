@@ -13,3 +13,4 @@ export * from './priceApproval';
 export * from './stock';
 export * from './invoice';
 export * from './priceScan';
+export * from './barcode';

@@ -1,6 +1,7 @@
 import { parseAmount, parseProductGrid, type ImportParseResult } from '@tm/core';
 import { useEffect, useRef, useState } from 'react';
 import { api, SessionExpired, type WebUser } from '../api';
+import { CameraScanButton } from '../CameraScan';
 import { formatRupiah } from '../format';
 import { downloadProducts, readSheet } from '../importFile';
 import { useData } from '../useData';
@@ -164,14 +165,27 @@ export function ProductsPage({ onExpired, role }: { onExpired: () => void; role:
         <button type="button" className="btn btn-green" onClick={() => setQuick(true)}>
           Ubah Harga Cepat (pakai scanner)
         </button>
-        <input
-          className="search"
-          type="search"
-          placeholder="Cari nama, kode, atau barcode"
-          aria-label="Cari barang"
-          value={typed}
-          onChange={(event) => setTyped(event.target.value)}
-        />
+        <div className="search-row">
+          <input
+            className="search"
+            type="search"
+            placeholder="Cari nama, kode, atau barcode"
+            aria-label="Cari barang"
+            value={typed}
+            onChange={(event) => setTyped(event.target.value)}
+          />
+          <CameraScanButton
+            onExpired={onExpired}
+            onFound={(found) => {
+              // Barcode dus pun menunjuk ke barangnya, jadi yang dicari kode barangnya.
+              setTyped(found.code);
+              setQuery(found.code);
+              setPage(1);
+              setEditing(null);
+              setFilter(found.isActive ? 'semua' : 'disembunyikan');
+            }}
+          />
+        </div>
         <div className="segmented" role="group" aria-label="Saring">
           {(
             [

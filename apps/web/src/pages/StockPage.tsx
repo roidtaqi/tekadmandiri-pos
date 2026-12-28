@@ -1,6 +1,7 @@
 import { countedTotal, formatStock, parseAmount, REORDER_DAYS, suggestInUnit, TARGET_DAYS, type StockUnit } from '@tm/core';
 import { useEffect, useRef, useState } from 'react';
 import { api, SessionExpired } from '../api';
+import { CameraScanButton } from '../CameraScan';
 import { clock, formatRupiah, shortDay } from '../format';
 import { useData } from '../useData';
 import { InvoiceForm } from './InvoiceForm';
@@ -273,6 +274,8 @@ export function ProductPicker({ onPick, onExpired }: { onPick: (product: PickedP
   const [typed, setTyped] = useState('');
   const [results, setResults] = useState<{ id: string; name: string; code: string; unit: string | null }[]>([]);
   const [error, setError] = useState<string | null>(null);
+  /** Nama barang dari scan kamera terakhir, tanpa stoknya (hitung stok harus jujur). */
+  const [scanned, setScanned] = useState<string | null>(null);
   const searchId = useRef(0);
   const input = useRef<HTMLInputElement>(null);
 
@@ -296,38 +299,55 @@ export function ProductPicker({ onPick, onExpired }: { onPick: (product: PickedP
     return () => window.clearTimeout(timer);
   }, [typed]);
 
-  const pick = async (id: string) => {
+  const pick = async (id: string, backToSearch = true): Promise<boolean> => {
     setError(null);
     try {
       onPick(await api<PickedProduct>(`barang/${id}`));
       setTyped('');
       setResults([]);
-      input.current?.focus();
+      if (backToSearch) input.current?.focus();
+      return true;
     } catch (err) {
       if (err instanceof SessionExpired) onExpired();
       else setError(message(err));
+      return false;
     }
   };
 
   return (
     <div className="picker">
-      <input
-        ref={input}
-        className="search"
-        type="search"
-        placeholder="Cari atau scan barang"
-        aria-label="Cari barang"
-        value={typed}
-        onChange={(e) => setTyped(e.target.value)}
-        onKeyDown={(e) => {
-          // Scanner barcode mengetik kode lalu Enter: langsung pilih barang pertama.
-          if (e.key !== 'Enter') return;
-          e.preventDefault();
-          search(typed)
-            .then((found) => found[0] && pick(found[0].id))
-            .catch((err) => (err instanceof SessionExpired ? onExpired() : setError(message(err))));
-        }}
-      />
+      <div className="search-row">
+        <input
+          ref={input}
+          className="search"
+          type="search"
+          placeholder="Cari atau scan barang"
+          aria-label="Cari barang"
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+          onKeyDown={(e) => {
+            // Scanner barcode mengetik kode lalu Enter: langsung pilih barang pertama.
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            search(typed)
+              .then((found) => found[0] && pick(found[0].id))
+              .catch((err) => (err instanceof SessionExpired ? onExpired() : setError(message(err))));
+          }}
+        />
+        <CameraScanButton
+          onExpired={onExpired}
+          onFound={(found) => {
+            setScanned(null);
+            // Kursor tidak dikembalikan ke kolom cari, supaya papan ketik HP tidak menutupi isian jumlah.
+            void pick(found.id, false).then((ok) => ok && setScanned(found.name));
+          }}
+        />
+      </div>
+      {scanned && !typed && (
+        <p className="small good" role="status">
+          Terbaca: {scanned}
+        </p>
+      )}
       {error && <p className="error">{error}</p>}
       {results.length > 0 && (
         <div className="picker-results">
