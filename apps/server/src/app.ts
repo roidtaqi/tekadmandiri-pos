@@ -28,7 +28,7 @@ import {
   type MadeRequest,
   ProductError,
   saveProduct,
-  exportProducts, importBody, importProducts, listProducts, listQuery, priceBody, setPrice } from './products';
+  exportProducts, importBody, importProducts, listProducts, listQuery, priceBody, scanProduct, scanQuery, setPrice } from './products';
 import { invoiceBody, pricingSetup, ruleBody, saveInvoice, saveRule, saveSettings, settingsBody } from './pricing';
 import { isSubscribed, notify, subscribe, subscribeBody, unsubscribe, vapidKeys, webPushSender, type PushSender } from './push';
 import { salesOfDay, summary, type Period } from './reports';
@@ -215,6 +215,13 @@ export function buildApp(db: Db, options: AppOptions = {}): FastifyInstance {
     const query = listQuery.safeParse(request.query);
     if (!query.success) return reply.code(400).send({ error: 'Pencarian tidak valid.' });
     return listProducts(db, query.data);
+  });
+
+  // Ubah Harga Cepat: satu barang dari hasil scan. Tidak ketemu bukan kesalahan, jadi tetap 200.
+  app.get('/web-api/barang/scan', async (request, reply) => {
+    const query = scanQuery.safeParse(request.query);
+    if (!query.success) return reply.code(400).send({ error: 'Kode tidak valid.' });
+    return { product: await scanProduct(db, query.data.kode) };
   });
 
   app.get('/web-api/barang/ekspor', async () => ({ products: await exportProducts(db) }));

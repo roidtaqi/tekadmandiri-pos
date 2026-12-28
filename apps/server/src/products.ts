@@ -266,6 +266,48 @@ export async function listProducts(db: Db, query: z.infer<typeof listQuery>) {
   return { products: rows.rows, total: counts.total, noPrice: counts.no_price, hidden: counts.hidden, pageSize: PAGE_SIZE };
 }
 
+export const scanQuery = z.object({ kode: z.string().trim().min(1).max(64) });
+
+export interface ScannedProduct extends ProductRow {
+  isActive: boolean;
+  /** Satuan yang barcodenya di-scan. Isi lebih dari 1 = kemasan besar, mis. DUS. */
+  scannedUnit: { name: string; contents: number };
+  /** Ada harga grosir atau harga satuan lain, yang tidak ikut berubah lewat ubah harga cepat. */
+  hasOtherPrices: boolean;
+}
+
+/**
+ * Barang yang barcode salah satu satuannya, atau kodenya, persis sama dengan hasil scan.
+ * Huruf besar/kecil tidak dibedakan. Barcode didahulukan daripada kode.
+ */
+export async function scanProduct(db: Db, code: string): Promise<ScannedProduct | null> {
+  const { rows } = await db.query<ScannedProduct>(
+    `SELECT p.id, p.code, p.name, c.name AS category, u.name AS unit, t.price, p.avg_cost AS cost, p.stock,
+       p.is_active AS "isActive",
+       json_build_object('name', COALESCE(s.name, u.name), 'contents', COALESCE(s.contents, 1)) AS "scannedUnit",
+       EXISTS (
+         SELECT 1 FROM price_tiers o JOIN product_units ou ON ou.id = o.unit_id
+         WHERE ou.product_id = p.id AND NOT (o.unit_id = u.id AND o.min_qty = 1)
+       ) AS "hasOtherPrices",
+       ${PENDING_PRICE_SQL}
+     FROM products p
+     LEFT JOIN categories c ON c.id = p.category_id
+     JOIN LATERAL (
+       SELECT id, name FROM product_units WHERE product_id = p.id AND contents = 1 ORDER BY sort LIMIT 1
+     ) u ON TRUE
+     LEFT JOIN price_tiers t ON t.unit_id = u.id AND t.min_qty = 1
+     LEFT JOIN LATERAL (
+       SELECT name, contents FROM product_units
+       WHERE product_id = p.id AND lower(barcode) = lower($1) ORDER BY contents LIMIT 1
+     ) s ON TRUE
+     WHERE s.name IS NOT NULL OR lower(p.code) = lower($1)
+     ORDER BY (s.name IS NOT NULL) DESC, p.is_active DESC
+     LIMIT 1`,
+    [code],
+  );
+  return rows[0] ?? null;
+}
+
 export const priceBody = z.object({
   price: rupiah.min(1),
   cost: rupiah.optional(),

@@ -396,6 +396,30 @@ describe.skipIf(!url)('server API', () => {
     expect(bad.statusCode).toBe(400);
     expect(bad.json().error).toContain('barang ke-1');
   });
+  it('finds one product from a scanned barcode or code for quick price changes', async () => {
+    await upsertOwner(db, 'Pak Owner', 'scan@toko.id', 'rahasia123');
+    const ok = await app.inject({ method: 'POST', url: '/web-api/masuk', payload: { email: 'scan@toko.id', password: 'rahasia123' } });
+    const web = { authorization: `Bearer ${ok.json().token}` };
+    const scan = async (kode: string) =>
+      (await app.inject({ method: 'GET', url: `/web-api/barang/scan?kode=${encodeURIComponent(kode)}`, headers: web })).json().product;
+
+    expect(await scan('089686010947')).toMatchObject({
+      id: productId,
+      price: 3500,
+      isActive: true,
+      hasOtherPrices: true,
+      scannedUnit: { name: 'PCS', contents: 1 },
+    });
+    // Barcode dus menunjuk barang yang sama, tapi satuannya dikenali sebagai dus.
+    expect(await scan('189686010944')).toMatchObject({ id: productId, price: 3500, scannedUnit: { name: 'DUS', contents: 40 } });
+    // Hanya yang persis sama, bukan sebagian.
+    expect(await scan('08968601')).toBeNull();
+    const id = (await db.query<{ id: string }>(`INSERT INTO products (code, name) VALUES ('A5677A', 'Kue Kacang') RETURNING id`)).rows[0]!.id;
+    await db.query(`INSERT INTO product_units (product_id, name, contents) VALUES ($1, 'PCS', 1)`, [id]);
+    expect(await scan('a5677a')).toMatchObject({ id, price: null, hasOtherPrices: false });
+    expect((await app.inject({ method: 'GET', url: '/web-api/barang/scan?kode=', headers: web })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: '/web-api/barang/scan?kode=1' })).statusCode).toBe(401);
+  });
   it('lets the owner add and edit a product with units and wholesale prices', async () => {
     await upsertOwner(db, 'Pak Owner', 'ubah@toko.id', 'rahasia123');
     const ok = await app.inject({ method: 'POST', url: '/web-api/masuk', payload: { email: 'ubah@toko.id', password: 'rahasia123' } });

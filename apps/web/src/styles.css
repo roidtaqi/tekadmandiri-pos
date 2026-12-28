@@ -1290,3 +1290,14 @@ a.btn {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Ubah Harga Cepat: kolom scan dan harga dibuat besar karena dilihat dari jauh saat memegang barang. */
+.field .quick-input {
+  min-height: 56px;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.quick-name {
+  font-size: 18px;
+}
