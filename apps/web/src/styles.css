@@ -1301,3 +1301,96 @@ a.btn {
 .quick-name {
   font-size: 18px;
 }
+
+/* Kolom cari dengan tombol scan kamera di sebelahnya. */
+.search-row {
+  display: flex;
+  gap: 8px;
+}
+
+.search-row > .search {
+  flex: 1;
+  min-width: 0;
+}
+
+.scan-button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 14px;
+}
+
+/* Layar kamera untuk scan barcode. */
+.camera {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  overflow: hidden;
+  background: #000;
+  color: white;
+}
+
+.camera-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Di luar kotak digelapkan supaya jelas barcode ditaruh di mana. */
+.camera-frame {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: min(86vw, 420px);
+  height: min(30vh, 220px);
+  transform: translate(-50%, -50%);
+  border: 3px solid white;
+  border-radius: 16px;
+  box-shadow: 0 0 0 200vmax rgba(0, 0, 0, 0.45);
+}
+
+.camera-text {
+  position: absolute;
+  inset: 0 0 auto;
+  padding: calc(20px + env(safe-area-inset-top)) 20px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  text-align: center;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.camera-text p {
+  margin: 0;
+}
+
+.camera-notice {
+  background: var(--amber-soft);
+  color: var(--amber-ink);
+  border-radius: 12px;
+  padding: 12px 16px;
+  overflow-wrap: anywhere;
+}
+
+.camera-actions {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 0 20px calc(20px + env(safe-area-inset-bottom));
+  display: flex;
+  gap: 10px;
+}
+
+.camera-actions .btn {
+  flex: 1;
+  min-height: 56px;
+  color: var(--ink);
+}
+
+.camera-actions .btn-green {
+  color: white;
+}

@@ -1,12 +1,13 @@
 import { priceWarning, readPriceEntry } from '@tm/core';
 import { useEffect, useRef, useState } from 'react';
 import { api, SessionExpired, type WebUser } from '../api';
+import { CameraScanButton } from '../CameraScan';
 import { formatRupiah } from '../format';
 import { useBackCloses } from '../useBackCloses';
 import { ProductForm } from './ProductForm';
 import type { ProductRow } from './ProductsPage';
 
-interface ScannedProduct extends ProductRow {
+export interface ScannedProduct extends ProductRow {
   isActive: boolean;
   scannedUnit: { name: string; contents: number };
   hasOtherPrices: boolean;
@@ -67,6 +68,12 @@ export function QuickPrice({
     }
   };
 
+  const show = (found: ScannedProduct) => {
+    setProduct(found);
+    setPrice(found.price ? String(found.price) : '');
+    setTyped('');
+  };
+
   const lookUp = (code: string) =>
     run(async () => {
       setProduct(null);
@@ -74,9 +81,7 @@ export function QuickPrice({
       setTyped(code);
       const { product: found } = await api<{ product: ScannedProduct | null }>(`barang/scan?kode=${encodeURIComponent(code)}`);
       if (found) {
-        setProduct(found);
-        setPrice(found.price ? String(found.price) : '');
-        setTyped('');
+        show(found);
         return;
       }
       // Bukan barcode atau kode: mungkin nama barang yang diketik.
@@ -171,6 +176,15 @@ export function QuickPrice({
             />
           </label>
         </form>
+        <CameraScanButton
+          onExpired={onExpired}
+          onFound={(found) => {
+            setChoices([]);
+            setError(null);
+            setWarning(null);
+            show(found);
+          }}
+        />
 
         {choices.map((choice) => (
           <button key={choice.id} type="button" className="row row-button product-row" onClick={() => void lookUp(choice.code)}>
