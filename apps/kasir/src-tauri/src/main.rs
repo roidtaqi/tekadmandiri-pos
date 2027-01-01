@@ -18,7 +18,8 @@ mod win7 {
         50 // ERROR_NOT_SUPPORTED
     }
 
+    // Kompilator menambah satu garis bawah di depan nama ini (aturan Windows 32-bit).
     #[used]
-    #[export_name = "\x01__imp__EventSetInformation@20"]
+    #[export_name = "_imp__EventSetInformation@20"]
     static IMPOR: EventSetInformation = kosong;
 }
