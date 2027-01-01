@@ -104,6 +104,8 @@ jobs:
         run: |
           $env:TAURI_CONFIG = Get-Content tauri.win7.conf.json -Raw
           cargo build --release --locked --target $env:TARGET -Z build-std --features tauri/custom-protocol
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ../windows7/ganti-combase.ps1 "target/$env:TARGET/release/tm-kasir.exe"
       - name: Cek kecocokan dengan Windows 7
         run: apps/kasir/windows7/cek-impor.ps1 "apps/kasir/src-tauri/target/$env:TARGET/release/tm-kasir.exe"
       - name: Build installer

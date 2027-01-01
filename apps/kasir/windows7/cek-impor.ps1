@@ -8,15 +8,20 @@ $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Sel
 $impor = & $dumpbin /nologo /imports $Exe
 $impor | Write-Host
 
+# File sistem Windows 7 yang boleh dipakai. File lain belum tentu ada.
+$boleh = 'kernel32', 'ntdll', 'user32', 'gdi32', 'advapi32', 'shell32', 'ole32', 'oleaut32', 'shlwapi',
+  'comctl32', 'dwmapi', 'imm32', 'msimg32', 'bcrypt', 'winspool', 'version', 'uxtheme', 'ws2_32', 'rpcrt4'
+$dll = $impor | ForEach-Object { if ($_ -match '^\s+(\S+)\.(dll|drv)\s*$') { $Matches[1] } }
+if (-not $dll) { throw 'Daftar impor tidak terbaca.' }
+$asing = $dll | Where-Object { $_ -notin $boleh }
+if ($asing) { throw "File sistem ini tidak ada di Windows 7: $($asing -join ', ')" }
+
+# Fungsi yang baru ada setelah Windows 7, di file sistem yang sudah ada.
 $terlarang = @(
-  # File sistem yang baru ada setelah Windows 7
-  'api-ms-win-', 'combase\.dll', 'shcore\.dll', 'vcruntime', 'msvcp', 'ucrtbase',
-  # Fungsi yang baru ada setelah Windows 7
-  'ProcessPrng', 'GetSystemTimePreciseAsFileTime', 'WaitOnAddress', 'WakeByAddress',
-  'RoOriginate', 'RoGetActivationFactory', 'GetDpiFor', 'SetProcessDpiAwarenessContext',
-  'AdjustWindowRectExForDpi', 'GetSystemMetricsForDpi', 'CreateFile2', 'SetThreadDescription',
-  'GetPointerInfo', 'GetPointerTouchInfo', 'GetPointerPenInfo', 'PathCch', 'GetTempPath2',
-  'CompareObjectHandles', 'GetCurrentPackage', 'SetFileInformationByName', 'GetFileInformationByName'
+  'ProcessPrng', 'GetSystemTimePreciseAsFileTime', 'WaitOnAddress', 'WakeByAddress', 'EventSetInformation',
+  'GetDpiFor', 'DpiAwarenessContext', 'ForDpi', 'CreateFile2', 'SetThreadDescription', 'GetPointer',
+  'GetTempPath2', 'GetCurrentPackage', 'SetProcessMitigationPolicy', 'GetProcessMitigationPolicy',
+  'GetCurrentThreadStackLimits', 'PrefetchVirtualMemory', 'GetOverlappedResultEx', 'FileInformationByName'
 )
 $pelanggaran = $impor | Select-String -Pattern $terlarang
 if ($pelanggaran) { throw "Tidak cocok untuk Windows 7:`n$($pelanggaran -join "`n")" }
