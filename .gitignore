@@ -7,3 +7,4 @@ dist/
 apps/kasir/src-tauri/target/
 apps/kasir/src-tauri/gen/
 coverage/
+apps/kasir/src-tauri/webview2-109/
