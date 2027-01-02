@@ -83,6 +83,41 @@ describe('impor daftar barang', () => {
     expect(result.items).toEqual([{ code: 'CLEO6', name: 'CLEO MINERAL 6L', unit: 'GLN' }]);
   });
 
+  it('menggabungkan baris satuan besar ke barangnya lewat kolom Isi', () => {
+    const result = parseProductGrid([
+      ['Kode Stock', 'Nama Barang', 'Satuan', 'Isi', 'Harga Jual'],
+      ['8999909000629', '234 KRETEK', 'SLOP', 10, 205000],
+      ['8999909000629', '234 KRETEK', 'BKS', 1, 21000],
+      ['POP1', 'POP ICE', 'RTG', '', 10000],
+      ['POP1', 'POP ICE', 'DUS', 25, 235000],
+      ['POP1', 'POP ICE', 'PAK', 5, 49000],
+      ['POP1', 'POP ICE', 'BOX', 5, 48000],
+      ['POP1', 'POP ICE', 'KARUNG', 50, ''],
+      ['HILANG', 'TANPA SATUAN KECIL', 'DUS', 12, 9000],
+    ]);
+    expect(result.items).toEqual([
+      {
+        code: '8999909000629',
+        name: '234 KRETEK',
+        unit: 'BKS',
+        barcode: '8999909000629',
+        price: 21000,
+        units: [{ name: 'SLOP', contents: 10, price: 205000 }],
+      },
+      {
+        code: 'POP1',
+        name: 'POP ICE',
+        unit: 'RTG',
+        price: 10000,
+        units: [
+          { name: 'DUS', contents: 25, price: 235000 },
+          { name: 'PAK', contents: 5, price: 49000 },
+        ],
+      },
+    ]);
+    expect(result.skipped.map((s) => s.row)).toEqual([7, 8, 9]);
+  });
+
   it('mengembalikan kosong bila tidak ada kolom kode dan nama', () => {
     expect(parseProductGrid([['a', 'b'], ['1', '2']]).columns).toBeNull();
   });

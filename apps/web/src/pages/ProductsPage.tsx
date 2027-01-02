@@ -38,6 +38,8 @@ interface ImportOutcome {
   updated: number;
   pricesSet: number;
   pricesRequested: number;
+  unitPricesSet: number;
+  unitsSkipped: string[];
   barcodeTaken: string[];
 }
 
@@ -45,6 +47,7 @@ const COLUMN_LABEL: Record<string, string> = {
   code: 'Kode',
   name: 'Nama',
   unit: 'Satuan',
+  contents: 'Isi',
   barcode: 'Barcode',
   category: 'Kategori',
   cost: 'Modal',
@@ -338,6 +341,7 @@ function ImportPanel({ onClose, onExpired }: { onClose: () => void; onExpired: (
   const missing = parsed?.columns
     ? (['price', 'cost', 'stock', 'category'] as const).filter((k) => !parsed.found.includes(k) && !(k === 'category' && parsed.categories.length))
     : [];
+  const bigUnits = items.reduce((sum, i) => sum + (i.units?.length ?? 0), 0);
   const withPrice = items.filter((i) => i.price).length;
 
   return (
@@ -356,7 +360,8 @@ function ImportPanel({ onClose, onExpired }: { onClose: () => void; onExpired: (
           <strong>1. Pilih file daftar barang</strong>
           <p className="muted">
             File Excel (.xls, .xlsx) atau CSV dari program lama. Yang dibaca: lembar pertama, kolom Kode Stock, Nama
-            Barang, Satuan, dan bila ada: Kategori, Harga Beli, Harga Jual, Stok. File ekspor program kasir toko
+            Barang, Satuan, dan bila ada: Kategori, Harga Beli, Harga Jual, Stok. Untuk satuan besar, tulis baris
+            lagi dengan kode yang sama dan isi kolom Isi (mis. DUS, Isi 40). File ekspor program kasir toko
             (judul KODEITEM, KODEBARCODE, NAMAITEM, HARGAJUAL) juga bisa; kodenya diambil dari KODEBARCODE dan kolom
             STOK di file itu tidak dipakai.
           </p>
@@ -396,6 +401,11 @@ function ImportPanel({ onClose, onExpired }: { onClose: () => void; onExpired: (
             <p className="small">
               Kolom ditemukan: <b>{parsed.found.map((k) => COLUMN_LABEL[k]).join(', ')}</b>
             </p>
+            {bigUnits > 0 && (
+              <p className="small">
+                Harga satuan besar (slop, renteng, dus): <b>{bigUnits.toLocaleString('id-ID')}</b>
+              </p>
+            )}
             {missing.length > 0 && (
               <p className="note-amber">
                 Tidak ada di file: {missing.map((k) => COLUMN_LABEL[k]!.toLowerCase()).join(', ')}.
@@ -457,9 +467,16 @@ function ImportPanel({ onClose, onExpired }: { onClose: () => void; onExpired: (
           <strong className="good">Impor selesai</strong>
           <p>
             {outcome.created.toLocaleString('id-ID')} barang baru, {outcome.updated.toLocaleString('id-ID')} barang
-            diperbarui{outcome.pricesSet ? `, ${outcome.pricesSet.toLocaleString('id-ID')} harga diisi` : ''}.
+            diperbarui{outcome.pricesSet ? `, ${outcome.pricesSet.toLocaleString('id-ID')} harga diisi` : ''}
+            {outcome.unitPricesSet ? `, ${outcome.unitPricesSet.toLocaleString('id-ID')} harga satuan besar diisi` : ''}.
           </p>
           <p className="muted">Harga dan barang baru sampai di PC kasir dalam sekitar 10 detik, selama tersambung ke server. Barang yang sudah di keranjang tetap memakai harga lama.</p>
+          {outcome.unitsSkipped.length > 0 && (
+            <p className="note-amber">
+              Nama satuan sudah dipakai di barang yang sama, jadi dilewati: {outcome.unitsSkipped.slice(0, 20).join(', ')}
+              {outcome.unitsSkipped.length > 20 ? ', ...' : ''}
+            </p>
+          )}
           {outcome.barcodeTaken.length > 0 && (
             <p className="note-amber">
               Barcode sudah dipakai barang lain, jadi tidak disimpan: {outcome.barcodeTaken.slice(0, 20).join(', ')}
