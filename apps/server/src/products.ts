@@ -55,6 +55,16 @@ export const importBody = z.object({
         cost: rupiah.optional(),
         price: rupiah.min(1).optional(),
         stock: z.number().int().min(-1_000_000).max(100_000_000).optional(),
+        units: z
+          .array(
+            z.object({
+              name: z.string().trim().min(1).max(20),
+              contents: z.number().int().min(2).max(1_000_000),
+              price: rupiah.min(1),
+            }),
+          )
+          .max(9)
+          .optional(),
       }),
     )
     .min(1)
@@ -68,6 +78,10 @@ export interface ImportOutcome {
   pricesSet: number;
   /** Tidak dipakai lagi: sejak 19 Des 2026 harga dari admin langsung berlaku (tetap 0). */
   pricesRequested: number;
+  /** Harga satuan besar (mis. DUS) yang diisi. */
+  unitPricesSet: number;
+  /** Satuan besar yang dilewati karena namanya sudah dipakai satuan lain di barang yang sama. */
+  unitsSkipped: string[];
   /** Barcode yang tidak dipakai karena sudah milik barang lain. */
   barcodeTaken: string[];
 }
@@ -85,6 +99,7 @@ async function categoryIds(client: pg.PoolClient, names: string[]): Promise<Map<
  * Menyimpan barang hasil impor. Kode Stock jadi kunci: kode yang sudah ada diperbarui, yang baru ditambahkan.
  * - Nama, satuan terkecil, kategori, dan modal diperbarui bila ada di file.
  * - Harga jual eceran dari pemilik langsung berlaku; dari admin menjadi ajuan yang menunggu persetujuan.
+ * - Satuan besar di file ditambahkan, atau diperbarui bila isinya sama. Satuan lain yang sudah ada dibiarkan.
  * - Stok awal hanya diisi untuk barang baru, supaya stok yang sudah berjalan tidak tertimpa.
  * - Barang yang tidak ada di file dibiarkan.
  */
@@ -100,7 +115,7 @@ export async function importProducts(
       client,
       body.items.flatMap((item) => (item.category ? [item.category] : [])),
     );
-    const outcome: ImportOutcome = { created: 0, updated: 0, pricesSet: 0, pricesRequested: 0, barcodeTaken: [] };
+    const outcome: ImportOutcome = { created: 0, updated: 0, pricesSet: 0, pricesRequested: 0, unitPricesSet: 0, unitsSkipped: [], barcodeTaken: [] };
     // Kode dicocokkan tanpa membedakan huruf besar/kecil (mis. "a20052752a" lama = "A20052752A" baru),
     // supaya tidak muncul barang kembar. Kode lama yang dipakai.
     const existing = await client.query<{ code: string }>(`SELECT code FROM products`);
@@ -146,38 +161,64 @@ export async function importProducts(
       }
 
       // Satuan terkecil (isi 1) selalu ada satu per barang.
-      const smallest = await client.query<{ id: string }>(
-        `SELECT id FROM product_units WHERE product_id = $1 AND contents = 1 ORDER BY sort LIMIT 1`,
+      const { rows: units } = await client.query<{ id: string; name: string; contents: number }>(
+        `SELECT id, name, contents FROM product_units WHERE product_id = $1 ORDER BY contents, sort`,
         [id],
       );
-      let unitId = smallest.rows[0]?.id;
+      let unitId = units.find((unit) => unit.contents === 1)?.id;
+      const nameTaken = (name: string, except?: string) => units.some((unit) => unit.name === name && unit.id !== except);
       if (unitId) {
+        // Nama satuan tidak boleh kembar di satu barang. Bila sudah dipakai satuan besar, nama lama dipertahankan.
+        const unitName = nameTaken(item.unit, unitId) ? units.find((unit) => unit.id === unitId)!.name : item.unit;
         await client.query(
           `UPDATE product_units SET name = $2, barcode = COALESCE($3, barcode) WHERE id = $1`,
-          [unitId, item.unit, barcode],
+          [unitId, unitName, barcode],
         );
+        units.find((unit) => unit.id === unitId)!.name = unitName;
       } else {
         const created = await client.query<{ id: string }>(
           `INSERT INTO product_units (product_id, name, contents, barcode) VALUES ($1, $2, 1, $3) RETURNING id`,
           [id, item.unit, barcode],
         );
         unitId = created.rows[0]!.id;
+        units.push({ id: unitId, name: item.unit, contents: 1 });
       }
 
-      if (item.price && actor.role === 'ADMIN') {
-        const summary = await requestRetailPrice(client, id, unitId, item.price, actor);
-        if (summary) {
-          made.push({ name: item.name, summary });
-          outcome.pricesSet += 1;
+      const setRetail = async (target: string, price: number) => {
+        if (actor.role === 'ADMIN') {
+          const summary = await requestRetailPrice(client, id, target, price, actor);
+          if (summary) made.push({ name: item.name, summary });
+          return summary !== null;
         }
-      } else if (item.price) {
         await replacePending(client, id);
         await client.query(
           `INSERT INTO price_tiers (unit_id, min_qty, price) VALUES ($1, 1, $2)
            ON CONFLICT (unit_id, min_qty) DO UPDATE SET price = EXCLUDED.price`,
-          [unitId, item.price],
+          [target, price],
         );
-        outcome.pricesSet += 1;
+        return true;
+      };
+      if (item.price && (await setRetail(unitId, item.price))) outcome.pricesSet += 1;
+
+      for (const big of item.units ?? []) {
+        const same = units.find((unit) => unit.contents === big.contents);
+        if (nameTaken(big.name, same?.id)) {
+          outcome.unitsSkipped.push(`${code} (${big.name} isi ${big.contents})`);
+          continue;
+        }
+        let bigId = same?.id;
+        if (same) {
+          if (same.name !== big.name) await client.query(`UPDATE product_units SET name = $2 WHERE id = $1`, [same.id, big.name]);
+          same.name = big.name;
+        } else {
+          const added = await client.query<{ id: string }>(
+            `INSERT INTO product_units (product_id, name, contents, sort) VALUES ($1, $2, $3, $4) RETURNING id`,
+            [id, big.name, big.contents, units.length],
+          );
+          bigId = added.rows[0]!.id;
+          units.push({ id: bigId, name: big.name, contents: big.contents });
+        }
+        if (await setRetail(bigId!, big.price)) outcome.unitPricesSet += 1;
       }
     }
     await client.query(

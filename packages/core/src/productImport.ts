@@ -11,6 +11,14 @@
 
 export type ImportCell = string | number | boolean | null | undefined;
 
+/** Satuan besar dari file, mis. DUS isi 40, dengan harga untuk satu satuan itu. */
+export interface ImportUnit {
+  name: string;
+  /** Isi dalam satuan terkecil, selalu lebih dari 1. */
+  contents: number;
+  price: number;
+}
+
 export interface ImportItem {
   /** Kode Stock; sama dengan barcode kemasan satuan terkecil bila berupa angka. */
   code: string;
@@ -26,6 +34,8 @@ export interface ImportItem {
   price?: number;
   /** Stok awal dalam satuan terkecil. */
   stock?: number;
+  /** Satuan besar: baris lain dengan kode yang sama dan kolom Isi lebih dari 1. */
+  units?: ImportUnit[];
 }
 
 export interface ImportProblem {
@@ -38,6 +48,7 @@ export interface ImportColumns {
   code: number;
   name: number;
   unit?: number;
+  contents?: number;
   barcode?: number;
   category?: number;
   cost?: number;
@@ -59,6 +70,7 @@ const ALIASES: Record<keyof ImportColumns, string[]> = {
   code: ['kode stock', 'kode stok', 'kode barang', 'kode produk', 'kode item', 'kode', 'sku', 'plu'],
   name: ['nama barang', 'nama produk', 'nama item', 'nama', 'deskripsi', 'keterangan'],
   unit: ['satuan', 'satuan dasar', 'unit', 'kemasan'],
+  contents: ['isi', 'isi satuan', 'konversi', 'faktor'],
   barcode: ['barcode', 'kode barcode'],
   category: ['kategori', 'golongan', 'kelompok', 'jenis'],
   cost: ['harga modal', 'harga beli', 'modal', 'hpp', 'harga pokok'],
@@ -181,6 +193,8 @@ export function parseProductGrid(grid: ImportCell[][]): ImportParseResult {
   const skipped: ImportProblem[] = [];
   const seen = new Map<string, number>();
   const categories = new Set<string>();
+  // Satuan besar boleh ditulis sebelum atau sesudah satuan terkecilnya, jadi digabung di akhir.
+  const bigUnits: { row: number; code: string; unit: ImportUnit }[] = [];
   let currentCategory: string | undefined;
 
   for (let r = header.row + 1; r < grid.length; r += 1) {
@@ -211,6 +225,19 @@ export function parseProductGrid(grid: ImportCell[][]): ImportParseResult {
       skipped.push({ row: line, text: `${rawName || filled[0]}: kode kosong` });
       continue;
     }
+    const contentsText = at(row, 'contents');
+    const contents = contentsText ? number(row, 'contents') : 1;
+    if (contents === null || contents < 1) {
+      skipped.push({ row: line, text: `${code}: isi satuan "${contentsText}" bukan angka 1 atau lebih` });
+      continue;
+    }
+    if (contents > 1) {
+      const unitPrice = number(row, 'price');
+      if (!unitText || unitText === '-') skipped.push({ row: line, text: `${code}: nama satuan isi ${contents} kosong` });
+      else if (!unitPrice || unitPrice <= 0) skipped.push({ row: line, text: `${code}: harga ${unitText} kosong` });
+      else bigUnits.push({ row: line, code, unit: { name: normalizeUnit(unitText), contents, price: unitPrice } });
+      continue;
+    }
     const earlier = seen.get(code.toUpperCase());
     if (earlier !== undefined) {
       skipped.push({ row: line, text: `${code}: kode sama dengan baris ${earlier}` });
@@ -238,6 +265,16 @@ export function parseProductGrid(grid: ImportCell[][]): ImportParseResult {
     if (stock !== null) item.stock = stock;
     items.push(item);
   }
+
+  const byCode = new Map(items.map((item) => [item.code.toUpperCase(), item]));
+  for (const { row, code, unit } of bigUnits) {
+    const item = byCode.get(code.toUpperCase());
+    if (!item) skipped.push({ row, text: `${code}: satuan terkecil (isi 1) tidak ada di file` });
+    else if (item.unit === unit.name || item.units?.some((u) => u.name === unit.name || u.contents === unit.contents)) {
+      skipped.push({ row, text: `${code}: satuan ${unit.name} isi ${unit.contents} tercatat dua kali` });
+    } else item.units = [...(item.units ?? []), unit];
+  }
+  skipped.sort((a, b) => a.row - b.row);
 
   const found = (Object.keys(columns) as (keyof ImportColumns)[]).filter((key) => columns[key] !== undefined);
   return { items, skipped, columns, found, categories: [...categories] };

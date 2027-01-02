@@ -336,7 +336,7 @@ describe.skipIf(!url)('server API', () => {
         ],
       },
     });
-    expect(first.json()).toEqual({ created: 2, updated: 0, pricesSet: 1, pricesRequested: 0, barcodeTaken: [] });
+    expect(first.json()).toEqual({ created: 2, updated: 0, pricesSet: 1, pricesRequested: 0, unitPricesSet: 0, unitsSkipped: [], barcodeTaken: [] });
 
     const second = await app.inject({
       method: 'POST',
@@ -351,7 +351,7 @@ describe.skipIf(!url)('server API', () => {
         ],
       },
     });
-    expect(second.json()).toEqual({ created: 1, updated: 2, pricesSet: 2, pricesRequested: 0, barcodeTaken: ['BARU (8993200664993)'] });
+    expect(second.json()).toEqual({ created: 1, updated: 2, pricesSet: 2, pricesRequested: 0, unitPricesSet: 0, unitsSkipped: [], barcodeTaken: ['BARU (8993200664993)'] });
 
     const list = await app.inject({ method: 'GET', url: '/web-api/barang?q=cimory', headers: web });
     expect(list.json()).toMatchObject({
@@ -395,6 +395,45 @@ describe.skipIf(!url)('server API', () => {
     const bad = await app.inject({ method: 'POST', url: '/web-api/barang/impor', headers: web, payload: { items: [{ code: '', name: 'x', unit: 'PCS' }] } });
     expect(bad.statusCode).toBe(400);
     expect(bad.json().error).toContain('barang ke-1');
+  });
+  it('imports bigger units with their own prices and keeps the other units', async () => {
+    await upsertOwner(db, 'Pak Owner', 'satuan@toko.id', 'rahasia123');
+    const ok = await app.inject({ method: 'POST', url: '/web-api/masuk', payload: { email: 'satuan@toko.id', password: 'rahasia123' } });
+    const web = { authorization: `Bearer ${ok.json().token}` };
+    const send = async (items: unknown[]) =>
+      (await app.inject({ method: 'POST', url: '/web-api/barang/impor', headers: web, payload: { items } })).json();
+    const units = async (code: string) => {
+      const catalog = await app.inject({ method: 'GET', url: '/api/catalog', headers: auth });
+      return catalog.json().products.find((p: { code: string }) => p.code === code).units;
+    };
+
+    const first = await send([
+      // DUS isi 40 sudah ada: harganya diperbarui, barcode dan harga grosir PCS tetap.
+      { code: '089686010947', name: 'Indomie Goreng 85g', unit: 'PCS', price: 3600, units: [
+        { name: 'DUS', contents: 40, price: 118000 },
+        { name: 'RTG', contents: 10, price: 35000 },
+      ] },
+      { code: 'ROKOK', name: 'ROKOK', unit: 'BKS', price: 21000, units: [{ name: 'SLOP', contents: 10, price: 205000 }] },
+    ]);
+    expect(first).toMatchObject({ created: 1, updated: 1, pricesSet: 2, unitPricesSet: 3, unitsSkipped: [] });
+    expect(await units('089686010947')).toEqual([
+      { name: 'PCS', contents: 1, barcode: '089686010947', tiers: [{ minQty: 1, price: 3600 }, { minQty: 12, price: 3300 }] },
+      { name: 'RTG', contents: 10, tiers: [{ minQty: 1, price: 35000 }] },
+      { name: 'DUS', contents: 40, barcode: '189686010944', tiers: [{ minQty: 1, price: 118000 }] },
+    ]);
+
+    // Nama satuan yang bentrok tidak menggagalkan seluruh impor.
+    const second = await send([
+      { code: 'ROKOK', name: 'ROKOK', unit: 'SLOP', price: 22000, units: [{ name: 'SLOP', contents: 20, price: 400000 }] },
+    ]);
+    expect(second).toMatchObject({ updated: 1, pricesSet: 1, unitPricesSet: 0, unitsSkipped: ['ROKOK (SLOP isi 20)'] });
+    expect(await units('ROKOK')).toEqual([
+      { name: 'BKS', contents: 1, tiers: [{ minQty: 1, price: 22000 }] },
+      { name: 'SLOP', contents: 10, tiers: [{ minQty: 1, price: 205000 }] },
+    ]);
+    // File tanpa satuan besar tidak menghapus satuan yang sudah ada.
+    await send([{ code: 'ROKOK', name: 'ROKOK', unit: 'BKS', price: 23000 }]);
+    expect(await units('ROKOK')).toHaveLength(2);
   });
   it('finds one product from a scanned barcode or code for quick price changes', async () => {
     await upsertOwner(db, 'Pak Owner', 'scan@toko.id', 'rahasia123');
